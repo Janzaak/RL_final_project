@@ -32,3 +32,9 @@ compile_commands.json
 **/.DS_Store
 
 work_dirs/
+baseline/
+.auto-run/
+
+Report.md
+
+auto-run.py
