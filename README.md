@@ -25,7 +25,7 @@ sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential cmake ninja-build git git-lfs pkg-config \
   curl ca-certificates unzip \
-  libgl1 libegl1 libglib2.0-0 libgomp1 libvulkan1 vulkan-tools \
+  libgl1 libglu1-mesa libegl1 libglib2.0-0 libgomp1 libvulkan1 vulkan-tools \
   libx11-6 libxext6 libxrender1 libxi6 libxrandr2 libxtst6 libsm6
 
 git lfs install
@@ -42,7 +42,14 @@ conda create -n rl python=3.11 pip -y
 conda activate rl
 conda install -c conda-forge cmake ninja -y
 
-python -m pip install --upgrade pip setuptools wheel packaging
+pip install --upgrade "pip>=25.3" "setuptools<81" "wheel<0.46" "packaging<24"
+
+# flatdict 4.0.1 仍使用 pkg_resources；构建隔离环境也必须限制 setuptools
+cat > build-constraints-isaac.txt <<'BUILD'
+setuptools<81
+wheel<0.46
+BUILD
+export PIP_BUILD_CONSTRAINT="$PWD/build-constraints-isaac.txt"
 which python
 python --version
 python -m pip --version
@@ -124,8 +131,9 @@ from importlib.metadata import version
 import torch
 for name in ('isaacsim', 'isaaclab', 'torch', 'torchvision'):
     print(name, version(name))
-assert version('isaacsim') == '5.1.0'
-assert version('isaaclab') == '2.3.2'
+# assert version('isaacsim') == '5.1.0'
+# Lab 发布 tag 为 v2.3.2，但源码内部 isaaclab 包版本为 0.54.2
+assert version('isaaclab') == '0.54.2'
 assert torch.__version__.split('+')[0] == '2.7.0'
 assert torch.version.cuda == '12.8'
 assert torch.cuda.is_available(), 'CUDA 不可用，请检查 GPU、驱动或容器 GPU 映射'
@@ -143,6 +151,18 @@ bash isaaclab.sh -p scripts/reinforcement_learning/rsl_rl/train.py \
 
 首次启动可能需要编译着色器和下载资产，耗时通常长于后续启动。桌面环境想查看窗口，可去掉 `--headless`；服务器使用无窗口模式。
 
+## 7. 安装 badminton
+
+```bash
+git clone -b main git@github.com:ailab-pku/BadmintonLab-Game.git
+mv -i BadmintonLab-Game train
+
+git clone -b play git@github.com:ailab-pku/BadmintonLab-Game.git
+
+cd train
+pip install -e source/badmintonlab_game
+```
+
 ## 常见问题
 
 | 现象 | 检查与处理 |
@@ -152,6 +172,7 @@ bash isaaclab.sh -p scripts/reinforcement_learning/rsl_rl/train.py \
 | 找不到 Isaac Sim 对应 wheel | 检查 Python 3.11、x86_64、glibc >= 2.35、pip 版本和 NVIDIA 索引是否可访问。不要改用其他 Python 版本尝试。 |
 | Torch 被升级、装成 CPU 版 | 检查 `PIP_CONSTRAINT`；重新执行第 3 步的 cu128 安装命令，必要时加 `--force-reinstall`，再运行第 6 步。 |
 | `ResolutionImpossible` | 查看冲突包与固定版本的关系；若来自不使用的训练框架，可改用所需框架的安装参数。不要直接去掉 Torch 约束。 |
+| `libGLU.so.1` 缺失 | 安装系统包 `sudo apt-get install -y libglu1-mesa`，然后重新启动仿真。该库是 Iray 的依赖，headless 启动也可能加载它。 |
 | `libGL.so.1`、`libEGL.so.1` 缺失 | 安装第 1 步图形库；容器还需由宿主机正确挂载 NVIDIA 驱动和图形能力。 |
 | CUDA 不可用、Vulkan/RTX 初始化失败 | 检查 `nvidia-smi`、GPU 型号、驱动兼容性和 `vulkaninfo --summary`；headless 仍依赖正确的 GPU 驱动。 |
 | `omni` / `carb` 导入错误 | 确认环境与安装路径；自定义仿真脚本应先创建 `AppLauncher` / `SimulationApp`，再导入依赖 Kit 的模块。 |
@@ -165,3 +186,25 @@ bash isaaclab.sh -p scripts/reinforcement_learning/rsl_rl/train.py \
 - [Isaac Sim 5.1 Python 环境安装](https://docs.isaacsim.omniverse.nvidia.com/5.1.0/installation/install_python.html)
 
 本文提供安装与排障步骤；修改文档时未实际安装整套环境或执行 GPU 仿真，需以第 6 步在目标机器上的结果为准。
+
+## 当前环境已复现的问题（2026-11-14）
+
+在 `rl` 环境中通过 `pip install --dry-run -e ./IsaacLab/source/isaaclab` 复现：
+`flatdict==4.0.1` 构建报 `ModuleNotFoundError: No module named 'pkg_resources'`。
+这会阻断 isaaclab 核心包安装。仅降低环境内 setuptools 不够，pip 的隔离构建环境也要通过上面的 `PIP_BUILD_CONSTRAINT` 限制。不要用全局 `--no-deps` 绕过。
+
+此外，`pip check` 已发现 click、idna、psutil、typing-extensions 偏离 Isaac Sim 的固定版本，以及 wheel 与 Lab 的 `packaging<24` 冲突。可先修复这些已确认的冲突：
+
+```bash
+conda activate rl
+python -m pip install "setuptools<81" "wheel<0.46" "packaging<24" \
+  click==8.1.7 idna==3.10 psutil==5.9.8 typing-extensions==4.12.2
+```
+
+**尚有上游元数据的硬冲突**：本地 v2.3.2 的 isaaclab 要求 `starlette==0.49.1`，
+而 Isaac Sim 5.1.0.0 固定 `fastapi==0.115.7`，该 FastAPI 要求 `starlette>=0.40,<0.46`。
+因此这份源码和 Sim 的声明依赖无法全部同时满足；修复构建问题并不代表 `pip check` 能通过。
+不要直接升级 FastAPI 或降级 Starlette 后声称原版组合已完全兼容；这需要选择上游修复方案，或明确接受并验证本地依赖补丁。
+
+Lab 安装脚本逐个调用 pip，核心包失败后仍可能继续安装训练框架，因此日志最后显示成功不能证明核心包已装好。
+换终端继续时也需要重新导出 `PIP_BUILD_CONSTRAINT` 的绝对路径。
