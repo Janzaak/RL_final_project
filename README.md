@@ -1,6 +1,6 @@
 # Isaac Lab 开发环境安装
 
-本文使用 **Linux x86_64（Ubuntu 22.04/24.04）+ conda + Isaac Sim pip 包 + Isaac Lab 源码**，固定以下版本：
+本文使用 **Linux x86_64（Ubuntu 22.04/24.04）+ uv + Isaac Sim pip 包 + Isaac Lab 源码**，固定以下版本：
 
 | 组件 | 版本 |
 | --- | --- |
@@ -10,7 +10,7 @@
 | PyTorch | 2.7.0（cu128） |
 | torchvision | 0.22.0 |
 
-以下命令按顺序在 Bash 中执行。安装 conda 后先确认 `conda --version` 可用；若 `conda activate` 不可用，运行 `conda init bash` 并重新打开终端。本文不适用于 ARM：该版本 Lab 的安装脚本在 ARM 上会选择另一组 Torch 版本。
+以下命令按顺序在 Bash 中执行。先安装 uv（`curl -LsSf https://astral.sh/uv/install.sh | sh`），确认 `uv --version` 可用。Isaac Lab v2.3.2 的 `isaaclab.sh` 原生支持 uv 虚拟环境：检测到 uv 创建的 venv 时内部改用 `uv pip install`。本文不适用于 ARM：该版本 Lab 的安装脚本在 ARM 上会选择另一组 Torch 版本。
 
 ## 1. 检查主机和安装系统依赖
 
@@ -33,31 +33,34 @@ cmake --version
 gcc --version
 ```
 
-`build-essential` 提供 gcc/g++ 和 make，CMake/Ninja 用于构建原生扩展。先安装这些工具，再执行 Lab 安装脚本，避免中途缺工具。共享服务器上没有 sudo 时，请管理员安装系统依赖；CMake/Ninja 也可通过下一步的 conda 安装，但不能代替主机驱动、系统图形库和完整编译工具链。
+`build-essential` 提供 gcc/g++ 和 make，CMake/Ninja 用于构建原生扩展。先安装这些工具，再执行 Lab 安装脚本，避免中途缺工具。共享服务器上没有 sudo 时，请管理员安装系统依赖；CMake/Ninja 也可通过下一步的 `uv pip` 安装，但不能代替主机驱动、系统图形库和完整编译工具链。
 
-## 2. 创建并激活 conda 环境
+## 2. 创建并激活 uv 环境
+
+在项目根目录执行（venv 位于 `./.venv`，已被 `.gitignore` 忽略）：
 
 ```bash
-conda create -n rl python=3.11 pip -y
-conda activate rl
-conda install -c conda-forge cmake ninja -y
+export UV_CACHE_DIR="/lizekai/.cache/uv"
 
-pip install --upgrade "pip>=25.3" "setuptools<81" "wheel<0.46" "packaging<24"
+uv venv --python 3.11 --seed .venv   # --seed 同时装入 pip，便于兼容只认 pip 的工具
+source .venv/bin/activate
+uv pip install cmake ninja
+uv pip install "setuptools<81" "wheel<0.46" "packaging<24"
 
 # flatdict 4.0.1 仍使用 pkg_resources；构建隔离环境也必须限制 setuptools
-cat > build-constraints-isaac.txt <<'BUILD'
+cat > build-constraints-isaac.txt <<BUILD
 setuptools<81
 wheel<0.46
 BUILD
-export PIP_BUILD_CONSTRAINT="$PWD/build-constraints-isaac.txt"
+export UV_BUILD_CONSTRAINT="$PWD/build-constraints-isaac.txt"
+export PIP_BUILD_CONSTRAINT="$UV_BUILD_CONSTRAINT"
 which python
 python --version
-python -m pip --version
 command -v cmake
 cmake --version
 ```
 
-后续每次打开终端都先执行 `conda activate rl`。Python 和 pip 的路径应指向该环境。使用 `python -m pip`，不要使用 `sudo pip`。
+后续每次打开终端都先在项目根目录执行 `source .venv/bin/activate`。Python 路径应指向 `.venv/bin/python`。uv 环境下统一使用 `uv pip`，不要使用 `sudo pip`。
 
 ## 3. 设置版本约束并安装 Torch
 
@@ -70,17 +73,18 @@ torchvision==0.22.0
 torchaudio==2.7.0
 isaacsim==5.1.0
 PINS
-export PIP_CONSTRAINT="$PWD/constraints-isaac.txt"
+export UV_CONSTRAINT="$PWD/constraints-isaac.txt"
+export PIP_CONSTRAINT="$UV_CONSTRAINT"
 
-pip install torch==2.7.0 torchvision==0.22.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cu128
+uv pip install torch==2.7.0 torchvision==0.22.0 torchaudio==2.7.0 --index-url https://download.pytorch.org/whl/cu128
 ```
 
-Torch wheel 自带所需 CUDA 运行库，正常安装无需额外安装 conda `cudatoolkit` 或系统 CUDA Toolkit；驱动必须兼容。`nvidia-smi` 中的 CUDA Version 表示驱动支持能力，不等同于 Torch 自带的 CUDA 版本。只有另外编译需要 nvcc 的 CUDA 扩展时，才需单独配置 Toolkit。
+Torch wheel 自带所需 CUDA 运行库，正常安装无需额外安装 `cudatoolkit` 或系统 CUDA Toolkit；驱动必须兼容。`nvidia-smi` 中的 CUDA Version 表示驱动支持能力，不等同于 Torch 自带的 CUDA 版本。只有另外编译需要 nvcc 的 CUDA 扩展时，才需单独配置 Toolkit。
 
 ## 4. 安装 Isaac Sim 5.1.0
 
 ```bash
-pip install "isaacsim[all,extscache]==5.1.0" --extra-index-url https://pypi.nvidia.com
+uv pip install "isaacsim[all,extscache]==5.1.0" --extra-index-url https://pypi.nvidia.com --index-strategy unsafe-best-match
 ```
 
 下载体积较大，需预留足够磁盘空间，并能访问 PyPI、NVIDIA 包索引以及后续资产下载服务。`extscache` 提供扩展缓存，但不包含所有仿真资产。
@@ -114,18 +118,18 @@ bash isaaclab.sh --install
 torchaudio 不是 Lab 必需依赖。如果业务需要音频功能，在 Lab 安装完成后再安装（脚本修复 Torch 时可能卸载它）：
 
 ```bash
-python -m pip install torchaudio==2.7.0 \
+uv pip install torchaudio==2.7.0 \
   --index-url https://download.pytorch.org/whl/cu128
 ```
 
-如果换终端继续安装，先激活环境，并重新设置 `PIP_CONSTRAINT` 为项目根目录中 `constraints-isaac.txt` 的绝对路径。
+如果换终端继续安装，先激活环境，并重新设置 `UV_CONSTRAINT`/`PIP_CONSTRAINT` 为项目根目录中 `constraints-isaac.txt` 的绝对路径。
 
 ## 6. 验证安装
 
-在 `IsaacLab/` 目录、已激活的 `rl` 环境执行：
+在 `IsaacLab/` 目录、已激活的 `.venv` 环境执行：
 
 ```bash
-python -m pip check
+uv pip check
 python - <<'PY'
 from importlib.metadata import version
 import torch
@@ -158,26 +162,31 @@ git clone -b main git@github.com:ailab-pku/BadmintonLab-Game.git
 mv -i BadmintonLab-Game train
 
 git clone -b play git@github.com:ailab-pku/BadmintonLab-Game.git
+mv -i BadmintonLab-Game test
 
 cd train
-pip install -e source/badmintonlab_game
+uv pip install -e source/badmintonlab_game
+
+# 在另一个环境中
+cd test
+uv pip install -e source/badmintonlab_game
 ```
 
 ## 常见问题
 
 | 现象 | 检查与处理 |
 | --- | --- |
-| `cmake: command not found` | 激活 `rl` 后执行 `conda install -c conda-forge cmake ninja -y`，用 `command -v cmake` 验证；重新运行安装命令。 |
+| `cmake: command not found` | 激活 `.venv` 后执行 `uv pip install cmake ninja`，用 `command -v cmake` 验证；重新运行安装命令。 |
 | 缺 gcc/g++、make 或构建扩展失败 | 安装第 1 步的 `build-essential`；查找日志中最早的编译错误，最后的 `Failed building wheel` 只是结果。 |
 | 找不到 Isaac Sim 对应 wheel | 检查 Python 3.11、x86_64、glibc >= 2.35、pip 版本和 NVIDIA 索引是否可访问。不要改用其他 Python 版本尝试。 |
-| Torch 被升级、装成 CPU 版 | 检查 `PIP_CONSTRAINT`；重新执行第 3 步的 cu128 安装命令，必要时加 `--force-reinstall`，再运行第 6 步。 |
+| Torch 被升级、装成 CPU 版 | 检查 `UV_CONSTRAINT`；重新执行第 3 步的 cu128 安装命令，必要时加 `--force-reinstall`，再运行第 6 步。 |
 | `ResolutionImpossible` | 查看冲突包与固定版本的关系；若来自不使用的训练框架，可改用所需框架的安装参数。不要直接去掉 Torch 约束。 |
 | `libGLU.so.1` 缺失 | 安装系统包 `sudo apt-get install -y libglu1-mesa`，然后重新启动仿真。该库是 Iray 的依赖，headless 启动也可能加载它。 |
 | `libGL.so.1`、`libEGL.so.1` 缺失 | 安装第 1 步图形库；容器还需由宿主机正确挂载 NVIDIA 驱动和图形能力。 |
 | CUDA 不可用、Vulkan/RTX 初始化失败 | 检查 `nvidia-smi`、GPU 型号、驱动兼容性和 `vulkaninfo --summary`；headless 仍依赖正确的 GPU 驱动。 |
 | `omni` / `carb` 导入错误 | 确认环境与安装路径；自定义仿真脚本应先创建 `AppLauncher` / `SimulationApp`，再导入依赖 Kit 的模块。 |
 | 下载超时或资产加载失败 | 分别检查 NVIDIA 索引、GitHub 和日志中的资产 URL 网络连通性；包安装成功不代表资产已缓存。 |
-| `pip check` 报冲突 | 根据具体包处理；不要将存在依赖冲突的环境视为安装成功。 |
+| `uv pip check` 报冲突 | 根据具体包处理；不要将存在依赖冲突的环境视为安装成功。 |
 
 ## 官方参考
 
@@ -189,15 +198,15 @@ pip install -e source/badmintonlab_game
 
 ## 当前环境已复现的问题（2026-11-14）
 
-在 `rl` 环境中通过 `pip install --dry-run -e ./IsaacLab/source/isaaclab` 复现：
+在原 conda `rl` 环境中通过 `pip install --dry-run -e ./IsaacLab/source/isaaclab` 复现：
 `flatdict==4.0.1` 构建报 `ModuleNotFoundError: No module named 'pkg_resources'`。
 这会阻断 isaaclab 核心包安装。仅降低环境内 setuptools 不够，pip 的隔离构建环境也要通过上面的 `PIP_BUILD_CONSTRAINT` 限制。不要用全局 `--no-deps` 绕过。
 
 此外，`pip check` 已发现 click、idna、psutil、typing-extensions 偏离 Isaac Sim 的固定版本，以及 wheel 与 Lab 的 `packaging<24` 冲突。可先修复这些已确认的冲突：
 
 ```bash
-conda activate rl
-python -m pip install "setuptools<81" "wheel<0.46" "packaging<24" \
+source .venv/bin/activate
+uv pip install "setuptools<81" "wheel<0.46" "packaging<24" \
   click==8.1.7 idna==3.10 psutil==5.9.8 typing-extensions==4.12.2
 ```
 
@@ -207,4 +216,4 @@ python -m pip install "setuptools<81" "wheel<0.46" "packaging<24" \
 不要直接升级 FastAPI 或降级 Starlette 后声称原版组合已完全兼容；这需要选择上游修复方案，或明确接受并验证本地依赖补丁。
 
 Lab 安装脚本逐个调用 pip，核心包失败后仍可能继续安装训练框架，因此日志最后显示成功不能证明核心包已装好。
-换终端继续时也需要重新导出 `PIP_BUILD_CONSTRAINT` 的绝对路径。
+换终端继续时也需要重新导出 `UV_BUILD_CONSTRAINT`/`PIP_BUILD_CONSTRAINT` 的绝对路径。

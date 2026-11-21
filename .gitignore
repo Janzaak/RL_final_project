@@ -1,6 +1,6 @@
 constraints-isaac.txt
 build-constraints-isaac.txt
-BadmintonLab-Game_test/
+test/
 IsaacLab/
 
 **/__pycache__/
@@ -21,3 +21,6 @@ IsaacLab/
 **/.idea/
 **/.vscode/
 **/.DS_Store
+
+Timeline和评分细则.pdf
+强化学习2026F-机器人全身运动控制.pdf
