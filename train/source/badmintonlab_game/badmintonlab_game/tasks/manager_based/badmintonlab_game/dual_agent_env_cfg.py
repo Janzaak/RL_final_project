@@ -328,6 +328,13 @@ class DualAgentBadmintonEnvCfg(ManagerBasedRLEnvCfg):
         self.episode_length_s = 10.0
         self.sim.dt = 0.005
         self.sim.render_interval = self.decimation
+        # Large court counts overflow PhysX GPU contact buffers (8192 courts needed ~352k patches,
+        # default is 163840). Over-provision so up to ~16k courts per GPU fit.
+        self.sim.physx.gpu_max_rigid_patch_count = 2**20
+        self.sim.physx.gpu_max_rigid_contact_count = 2**24
+        self.sim.physx.gpu_found_lost_pairs_capacity = 2**23
+        self.sim.physx.gpu_found_lost_aggregate_pairs_capacity = 2**26
+        self.sim.physx.gpu_total_aggregate_pairs_capacity = 2**23
         self.viewer.origin_type = "world"
         self.viewer.eye = (7.0, -9.0, 5.0)
         self.viewer.lookat = (0.0, 0.0, 0.8)

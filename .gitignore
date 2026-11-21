@@ -22,5 +22,7 @@ IsaacLab/
 **/.vscode/
 **/.DS_Store
 
+**/*.log
+
 Timeline和评分细则.pdf
 强化学习2026F-机器人全身运动控制.pdf
