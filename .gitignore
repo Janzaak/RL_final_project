@@ -2,6 +2,7 @@ constraints-isaac.txt
 build-constraints-isaac.txt
 test/*
 !test/README.md
+!test/eval_ckpt.sh
 IsaacLab/
 
 **/__pycache__/
