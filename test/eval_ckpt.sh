@@ -28,7 +28,7 @@ if [[ -f "$ARG" ]]; then
     CKPT=$(realpath "$ARG")
 else
     RUN=${ARG:-$TRAIN_DIR/logs/rsl_rl/badmintonlab_game/$(ls -t "$TRAIN_DIR/logs/rsl_rl/badmintonlab_game" | head -1)}
-    mapfile -t CKPTS < <(ls "$RUN"/model_*.pt 2>/dev/null | sort -t_ -k2 -n)
+    mapfile -t CKPTS < <(ls "$RUN"/model_*.pt 2>/dev/null | sort -V)
     (( ${#CKPTS[@]} >= 2 )) || { echo "Need >=2 checkpoints in $RUN (found ${#CKPTS[@]})"; exit 1; }
     CKPT=$(realpath "${CKPTS[-2]}")
 fi

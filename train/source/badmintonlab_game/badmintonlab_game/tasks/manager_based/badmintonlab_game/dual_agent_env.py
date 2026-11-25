@@ -37,6 +37,10 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
         self.curr_shuttle_pos_w = torch.zeros((n, 3), device=self.device)
         self.net_fault = torch.zeros(n, dtype=torch.bool, device=self.device)
         self.out_fault = torch.zeros(n, dtype=torch.bool, device=self.device)
+        # Evaluation-rule faults (mirrors the play branch): serve above max_serve_height, hit out of turn.
+        self._in_contact = torch.zeros((n, 2), dtype=torch.bool, device=self.device)
+        self.serve_height_fault = torch.zeros(n, dtype=torch.bool, device=self.device)
+        self.double_hit_fault = torch.zeros(n, dtype=torch.bool, device=self.device)
 
         self.outgoing_eval_step = torch.full((n, 2), -1, dtype=torch.long, device=self.device)
 
@@ -93,6 +97,7 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
 
         self.episode_length_buf += 1
         self.common_step_counter += 1
+        self.rally_just_resolved.zero_()
         self._update_hits()
         self._update_rally_result()
         self._update_approach_state()
@@ -134,11 +139,31 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
         """Detect valid alternating hits and advance the two-agent state machine."""
         self.just_hit.zero_()
         expected_hitter = self.next_hitter.clone()
-        for side, contact in enumerate(self._contacts):
-            contact_force = (
-                torch.linalg.norm(contact.data.force_matrix_w_history, dim=-1).amax(dim=1).amax(dim=-1).amax(dim=-1)
-            )
-            hit = (contact_force > self.cfg.hit_contact_threshold) & (expected_hitter == side) & (~self.rally_resolved)
+        # Edge-triggered like the play branch: a sustained contact is one hit until it separates.
+        contacts = torch.stack(
+            [
+                torch.linalg.norm(c.data.force_matrix_w_history, dim=-1).amax(dim=1).amax(dim=-1).amax(dim=-1)
+                > self.cfg.hit_contact_threshold
+                for c in self._contacts
+            ],
+            dim=1,
+        )
+        new_contacts = contacts & ~self._in_contact
+        self._in_contact.copy_(contacts)
+        # Shuttle height at the end of the previous control step; while the shuttle falls this is
+        # >= the height at contact, so the serve-height check is never more lenient than evaluation.
+        height = self.curr_shuttle_pos_w[:, 2] - self.scene.env_origins[:, 2]
+        for side in range(2):
+            touch = new_contacts[:, side] & ~self.rally_resolved
+            wrong_turn = touch & (expected_hitter != side)
+            high_serve = touch & (self.last_hitter < 0) & (height > self.cfg.max_serve_height)
+            fault = wrong_turn | high_serve
+            self.double_hit_fault |= wrong_turn
+            self.serve_height_fault |= high_serve
+            self.rally_loser[fault] = side
+            self.rally_just_resolved |= fault
+            self.rally_resolved |= fault
+            hit = touch & ~fault
             self.just_hit[:, side] = hit
             self.hit_count[:, side] += hit.long()
             self.last_hitter[hit] = side
@@ -171,19 +196,20 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
         the episode times out, so a policy cannot win merely by inducing an
         opponent posture that makes the opponent fall.
         """
-        self.rally_just_resolved.zero_()
         self.prev_shuttle_pos_w.copy_(self.curr_shuttle_pos_w)
         self.curr_shuttle_pos_w.copy_(self._shuttle.data.root_pos_w)
         local = self.curr_shuttle_pos_w - self.scene.env_origins
         prev_local = self.prev_shuttle_pos_w - self.scene.env_origins
         self.net_fault = is_net_fault(prev_local, local, self.cfg.court) & ~self.rally_resolved
         self.out_fault = is_out_of_bounds(local, self.cfg.court) & ~self.rally_resolved & (self.last_hitter >= 0)
-        self.rally_just_resolved = ~self.rally_resolved & (self.net_fault | self.out_fault | self.shuttle_landed)
+        # Faults from _update_hits (serve height / double hit) already resolved their rallies this step.
+        newly = ~self.rally_resolved & (self.net_fault | self.out_fault | self.shuttle_landed)
         fault_with_hitter = (self.net_fault | self.out_fault) & (self.last_hitter >= 0)
         landing_loser = (local[:, 0] >= 0.0).long()
         loser = torch.where(fault_with_hitter, self.last_hitter, landing_loser)
-        self.rally_loser[self.rally_just_resolved] = loser[self.rally_just_resolved]
-        self.rally_resolved |= self.rally_just_resolved
+        self.rally_loser[newly] = loser[newly]
+        self.rally_just_resolved |= newly
+        self.rally_resolved |= newly
 
     def _update_approach_state(self) -> None:
         """Track minimum racket distance while a READY agent receives the shuttlecock."""
@@ -266,6 +292,10 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
         player_0_opening_rate = (self.initial_hitter[env_ids] == 0).float().mean()
         player_0_return_rate = self.return_history[env_ids, 0].float().mean()
         player_1_return_rate = self.return_history[env_ids, 1].float().mean()
+        serve_height_fault_rate = self.serve_height_fault[env_ids].float().mean()
+        double_hit_fault_rate = self.double_hit_fault[env_ids].float().mean()
+        # Fraction of episodes in which the server touched the shuttle (a legal or illegal serve).
+        serve_rate = ((self.hit_count[env_ids].sum(dim=1) > 0) | self.serve_height_fault[env_ids]).float().mean()
         super()._reset_idx(env_ids)
         for key in list(self.extras["log"]):
             if key.startswith("Episode_Reward/"):
@@ -277,6 +307,12 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
         self.extras["log"]["Metrics/Rally/player_0_opening_rate"] = player_0_opening_rate
         self.extras["log"]["Metrics/Rally/player_0_return_rate"] = player_0_return_rate
         self.extras["log"]["Metrics/Rally/player_1_return_rate"] = player_1_return_rate
+        self.extras["log"]["Metrics/Rally/serve_rate"] = serve_rate
+        self.extras["log"]["Metrics/Rally/serve_height_fault_rate"] = serve_height_fault_rate
+        self.extras["log"]["Metrics/Rally/double_hit_fault_rate"] = double_hit_fault_rate
+        self._in_contact[env_ids] = False
+        self.serve_height_fault[env_ids] = False
+        self.double_hit_fault[env_ids] = False
         opening_hitter = self.initial_hitter[env_ids]
         self.just_hit[env_ids] = False
         self.next_hitter[env_ids] = opening_hitter

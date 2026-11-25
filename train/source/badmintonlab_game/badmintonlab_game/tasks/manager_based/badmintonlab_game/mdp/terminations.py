@@ -16,3 +16,22 @@ if TYPE_CHECKING:
 def rally_resolved(env: ManagerBasedRLEnv) -> torch.Tensor:
     """End a two-player rally after its result reward has been determined."""
     return env.rally_resolved
+
+
+def any_robot_fallen(
+    env: ManagerBasedRLEnv,
+    minimum_height: float = 0.45,
+    max_tilt_deg: float = 60.0,
+) -> torch.Tensor:
+    """Training-only shaping: end the episode as soon as either robot falls.
+
+    The evaluation rules do not score falls; terminating here (together with the fall cost) only
+    removes the "lie down / dive" local optimum during training.
+    """
+    from isaaclab.managers import SceneEntityCfg
+
+    from .rewards import robot_fallen
+
+    return robot_fallen(env, SceneEntityCfg("robot_0"), minimum_height, max_tilt_deg) | robot_fallen(
+        env, SceneEntityCfg("robot_1"), minimum_height, max_tilt_deg
+    )

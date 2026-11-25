@@ -177,12 +177,23 @@ class Player0RewardsCfg:
 
     anti_fall = RewTerm(
         func=mdp.agent_root_height_violation_cost,
-        weight=-0.1,
+        weight=-1.0,
         params={"asset_cfg": SceneEntityCfg("robot_0"), "minimum_height": 0.55, "height_sigma": 10.0},
+    )
+    # Falling ends the episode (see DualTerminationsCfg.robot_fallen) and costs |weight| once.
+    fallen = RewTerm(
+        func=mdp.agent_fall_event_cost,
+        weight=-15.0,
+        params={"asset_cfg": SceneEntityCfg("robot_0"), "minimum_height": 0.45, "max_tilt_deg": 60.0},
+    )
+    upright = RewTerm(
+        func=mdp.agent_upright_reward,
+        weight=1.0,
+        params={"asset_cfg": SceneEntityCfg("robot_0"), "minimum_height": 0.45, "max_tilt_deg": 60.0},
     )
     root_orientation = RewTerm(
         func=mdp.agent_root_orientation_violation_cost,
-        weight=-0.1,
+        weight=-0.5,
         params={
             "asset_cfg": SceneEntityCfg("robot_0"),
             "side": 0,
@@ -241,12 +252,23 @@ class Player1RewardsCfg:
 
     anti_fall = RewTerm(
         func=mdp.agent_root_height_violation_cost,
-        weight=-0.1,
+        weight=-1.0,
         params={"asset_cfg": SceneEntityCfg("robot_1"), "minimum_height": 0.55, "height_sigma": 10.0},
+    )
+    # Falling ends the episode (see DualTerminationsCfg.robot_fallen) and costs |weight| once.
+    fallen = RewTerm(
+        func=mdp.agent_fall_event_cost,
+        weight=-15.0,
+        params={"asset_cfg": SceneEntityCfg("robot_1"), "minimum_height": 0.45, "max_tilt_deg": 60.0},
+    )
+    upright = RewTerm(
+        func=mdp.agent_upright_reward,
+        weight=1.0,
+        params={"asset_cfg": SceneEntityCfg("robot_1"), "minimum_height": 0.45, "max_tilt_deg": 60.0},
     )
     root_orientation = RewTerm(
         func=mdp.agent_root_orientation_violation_cost,
-        weight=-0.1,
+        weight=-0.5,
         params={
             "asset_cfg": SceneEntityCfg("robot_1"),
             "side": 1,
@@ -303,6 +325,7 @@ class Player1RewardsCfg:
 class DualTerminationsCfg:
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
     rally_resolved = DoneTerm(func=mdp.rally_resolved)
+    robot_fallen = DoneTerm(func=mdp.any_robot_fallen, params={"minimum_height": 0.45, "max_tilt_deg": 60.0})
 
 
 @configclass
@@ -319,14 +342,19 @@ class DualAgentBadmintonEnvCfg(ManagerBasedRLEnvCfg):
     gravity_z = -9.81
     shuttle_landing_detection_height = 0.03
     hit_contact_threshold = 1.0
+    max_serve_height = 1.15  # play branch: serve contact above this loses the rally
     return_history_window = 8
 
     process_reward_cap: int = 4
 
     def __post_init__(self):
-        self.decimation = 4
+        # Physics aligned with the play branch (1 ms x 20 = 50 Hz control). Was 5 ms x 4.
+        self.decimation = 20
         self.episode_length_s = 10.0
-        self.sim.dt = 0.005
+        self.sim.dt = 0.001
+        # Hit detection reduces each racket sensor's history over exactly one control step.
+        for name in ("racket_contact_0", "racket_contact_1", "racket_ground_contact_0", "racket_ground_contact_1"):
+            getattr(self.scene, name).history_length = self.decimation
         self.sim.render_interval = self.decimation
         # Large court counts overflow PhysX GPU contact buffers (8192 courts needed ~352k patches,
         # default is 163840). Over-provision so up to ~16k courts per GPU fit.

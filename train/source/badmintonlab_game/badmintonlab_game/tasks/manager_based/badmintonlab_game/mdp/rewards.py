@@ -196,3 +196,41 @@ def agent_rally_result_reward(env: ManagerBasedRLEnv, side: int) -> torch.Tensor
     won = env.rally_just_resolved & (env.rally_loser == 1 - side) & (env.hit_count[:, side] > 0)
     lost = env.rally_just_resolved & (env.rally_loser == side)
     return (won.float() - lost.float()) * _event_scale(env)
+
+
+def robot_fallen(
+    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg,
+    minimum_height: float = 0.45,
+    max_tilt_deg: float = 60.0,
+) -> torch.Tensor:
+    """True where the robot's root is below ``minimum_height`` or tilted beyond ``max_tilt_deg``."""
+    robot: Articulation = env.scene[asset_cfg.name]
+    height = robot.data.root_pos_w[:, 2] - env.scene.env_origins[:, 2]
+    up = -robot.data.projected_gravity_b[:, 2]  # cos(tilt from vertical)
+    cos_limit = torch.cos(torch.deg2rad(torch.tensor(max_tilt_deg, device=up.device, dtype=up.dtype)))
+    return (height < minimum_height) | (up < cos_limit)
+
+
+def agent_fall_event_cost(
+    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg,
+    minimum_height: float = 0.45,
+    max_tilt_deg: float = 60.0,
+) -> torch.Tensor:
+    """One-shot cost when this player falls; paired with the ``robot_fallen`` termination.
+
+    ``weight`` is the total penalty per fall (event-scaled like ``rally_result``). Keep it larger in
+    magnitude than the rally loss so falling never becomes a way to dodge a lost rally.
+    """
+    return robot_fallen(env, asset_cfg, minimum_height, max_tilt_deg).float() * _event_scale(env)
+
+
+def agent_upright_reward(
+    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg,
+    minimum_height: float = 0.45,
+    max_tilt_deg: float = 60.0,
+) -> torch.Tensor:
+    """Per-second reward for staying on the feet (``weight`` = reward per second standing)."""
+    return (~robot_fallen(env, asset_cfg, minimum_height, max_tilt_deg)).float()
