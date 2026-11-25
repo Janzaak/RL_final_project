@@ -38,3 +38,9 @@ baseline/
 Report.md
 
 auto-run.py
+
+hard_workload
+
+traces/2400017790_hard.champsimtrace.xz
+traces/cache-capacity.champsimtrace.xz
+traces/cache-conflict.champsimtrace.xz
