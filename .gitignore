@@ -44,3 +44,8 @@ hard_workload
 traces/2400017790_hard.champsimtrace.xz
 traces/cache-capacity.champsimtrace.xz
 traces/cache-conflict.champsimtrace.xz
+
+.venv/
+proj*.pdf
+lab*_run.sh
+lab*_config.json
