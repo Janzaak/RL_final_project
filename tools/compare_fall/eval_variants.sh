@@ -14,7 +14,7 @@ RUNS=$RL/train/logs/rsl_rl/badmintonlab_game
 TRAIN_PY=/lizekai/xinze/envs/rl_train/bin/python
 TEST_PY=/lizekai/xinze/envs/rl_test/bin/python
 read -r -a GPUS <<< "${1:?usage: bash $0 \"<gpu ids>\"}"
-VARIANTS=${VARIANTS:-"base resume fall30 up3 up0 strict resume_fall30"}
+VARIANTS=${VARIANTS:-"base resume fall30 up3 up0 strict resume_fall30 rcv rcv_ent rcv_soft rcv_soft_ent rcv_fall10 rcv_slow rcv_scratch"}
 NUM_ENVS=${NUM_ENVS:-64}
 MAX_STEPS=${MAX_STEPS:-2000}
 OUT_ROOT=$HERE/results/$(date +%m%d_%H%M)
@@ -53,7 +53,7 @@ for j in "${jobs_list[@]}"; do
 done
 wait
 
-printf "\n%-14s %-6s %-8s %-8s %-10s %-10s %-8s %-9s %-7s\n" variant iter rallies serve% srvFall% recvFall% recv% srv>1.15% srv_h
+printf "\n%-14s %-6s %-8s %-8s %-10s %-10s %-8s %-9s %-7s\n" variant iter rallies serve% srvFall% recvFall% recv% "srv>1.15%" srv_h
 for j in "${jobs_list[@]}"; do
     IFS='|' read -r v it d <<< "$j"
     [[ -f $d/result.json ]] || { printf "%-14s %-6s (no result)\n" "$v" "$it"; continue; }
