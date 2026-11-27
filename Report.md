@@ -104,3 +104,106 @@ All Part 1 files are under floder `part1/`:
 
 - On `cache-capacity`, the best tested allocation is **176 KiB L1D (256 × 11) + 1920 KiB L2C (2048 × 15)**, with IPC 1.4325. It holds the 96 KiB hot set while keeping a short 3/4 L1D latency. A larger L1D lowers the miss rate further, but its higher latency reduces IPC. L2C never misses in any configuration.
 - On `cache-conflict`, the best organization is **32 × 24**, with IPC 1.5000 and 0 misses. The 16 page-offset-aligned blocks collide in one set, and only 24 ways can hold all of them. Performance did not improve for every modification: 64 × 12 is worse than 128 × 6, and C is worse than B despite fewer misses.
+
+## Part 2
+
+All Part 2 files are under folder `part2/`:
+
+| Path | Content |
+|-|-|
+| `config/` | `part2_no.json`, `part2_next_line.json`, `part2_ip_stride.json` |
+| `results/` | Original stdout (`<pf>_<workload>.txt`) and ChampSim JSON statistics (`<pf>_<workload>.json`) of all 6 runs |
+| `csv/raw_counters.csv` | Raw counters, one row per workload/prefetcher pair |
+| `csv/metrics.csv` | IPC, Accuracy, Coverage estimate and Speedup calculated from `raw_counters.csv` |
+
+### Reproducible configurations
+
+- **Platform**: the fixed shared evaluation platform (Part 1 baseline configuration).
+- **ChampSim revision**: the same revision as Part 1.
+- **Build** (for each configuration):
+    ```bash
+    ./config.sh part2/config/part2_<pf>.json
+    make -j $(nproc)
+    ```
+- **Run** (20M warmup + 100M measurement; e.g. `ip_stride`):
+    ```bash
+    ./bin/champsim_ip_stride --json part2/results/ip_stride_sort.json \
+        --warmup-instructions 20000000 --simulation-instructions 100000000 \
+        traces/shell_sort.champsimtrace.xz > part2/results/ip_stride_sort.txt
+    ./bin/champsim_ip_stride --json part2/results/ip_stride_gemm.json \
+        --warmup-instructions 20000000 --simulation-instructions 100000000 \
+        traces/gemm.champsimtrace.xz > part2/results/ip_stride_gemm.txt
+    ```
+    The other runs use `./bin/champsim_proj3_baseline` (`no_*`) and `./bin/champsim_next_line` (`next_line_*`) with the same traces and options.
+- **Validity checks**: all 6 stdout files end with `ChampSim completed all CPUs`. Every run measures ≥ 100,000,000 instructions (100,000,001 for `shell_sort` and 100,000,004 for `gemm`).
+
+### Counter extraction
+
+All counters come from the ROI (simulation-phase) statistics only:
+
+| Raw counter | Text log field (ROI section) | JSON field (`roi`) |
+|-|-|-|
+| `instructions` | `CPU 0 cumulative IPC: … instructions:` | `cores[0].instructions` |
+| `cycles` | `CPU 0 cumulative IPC: … cycles:` | `cores[0].cycles` |
+| `issued` | `cpu0->cpu0_L1D PREFETCH REQUESTED: … ISSUED:` | `cpu0_L1D["prefetch issued"]` |
+| `useful` | `cpu0->cpu0_L1D PREFETCH REQUESTED: … USEFUL:` | `cpu0_L1D["useful prefetch"]` |
+| `demand_misses` | `cpu0->cpu0_L1D LOAD … MISS:` + `cpu0->cpu0_L1D RFO … MISS:` | `cpu0_L1D.LOAD.miss + cpu0_L1D.RFO.miss` |
+
+- `issued`, not `REQUESTED`, is used. `REQUESTED` counts every `prefetch_line()` call. `ISSUED` counts only the requests accepted into the L1D prefetch queue (`src/cache.cc`, `CACHE::prefetch_line`); a request is rejected when that queue is full.
+- In this ChampSim version, `MISS` already includes `MISS_MERGE`, since `ACCESS = HIT + MISS`. Merged accesses are therefore kept in `demand_misses`, as the handout requires. PREFETCH, WRITE and TRANSLATION rows are excluded. RFO misses are 0 in every run.
+
+**Raw counters** (`part2/csv/raw_counters.csv`):
+
+|workload|prefetcher|instructions|cycles|issued|useful|demand_misses|
+|-|-|-:|-:|-:|-:|-:|
+|shell_sort|no|100000001|357217053|0|0|2291703|
+|shell_sort|next_line|100000001|185196420|16822604|1103390|926811|
+|shell_sort|ip_stride|100000001|313540471|565994|240645|1876431|
+|gemm|no|100000004|117232040|0|0|271881|
+|gemm|next_line|100000004|116958769|2464329|3325|270676|
+|gemm|ip_stride|100000004|117232040|1|0|271881|
+
+### Results
+
+IPC = instructions / cycles. Accuracy = useful / issued. Coverage estimate = useful / (useful + demand_misses). Speedup = IPC_pf / IPC_no on the same workload. The `no` rows report Accuracy and Coverage as N/A, with Speedup 1. No other denominator is zero. (`part2/csv/metrics.csv` stores the same values as fractions.)
+
+|Workload|Prefetcher|IPC|Accuracy|Coverage estimate|Speedup|
+|-|-|-:|-:|-:|-:|
+|shell_sort|no|0.2799|N/A|N/A|1.0000|
+|shell_sort|next_line|0.5400|6.56%|54.35%|**1.9289**|
+|shell_sort|ip_stride|0.3189|42.52%|11.37%|1.1393|
+|gemm|no|0.8530|N/A|N/A|1.0000|
+|gemm|next_line|0.8550|0.13%|1.21%|**1.0023**|
+|gemm|ip_stride|0.8530|0.00% (0/1)|0.00%|1.0000|
+
+Supporting L1D/L2C counters, also from the ROI section of the logs:
+
+|Run|L1D LOAD miss|L1D PREFETCH access (hit in L1D)|L2C LOAD access|L2C PREFETCH access|L1D avg. miss latency|
+|-|-:|-:|-:|-:|-:|
+|sort / no|2,291,703|0|1,351,510|0|211.7|
+|sort / next_line|926,811|16,822,612 (13,212,825)|248,120|1,204,484|145.2|
+|sort / ip_stride|1,876,431|566,002 (250,394)|1,110,865|240,652|211.6|
+|gemm / no|271,881|0|271,879|0|169.1|
+|gemm / next_line|270,676|2,464,329 (2,189,407)|268,554|7,579|168.8|
+|gemm / ip_stride|271,881|9 (9)|271,879|0|169.1|
+
+L2C has (almost) no hits in any run: every L1D miss and every useful prefetch goes to DRAM. The main cost of an L1D miss on this platform is therefore DRAM latency (~200 cycles), and the gain comes almost entirely from L1D prefetching.
+
+### Analysis
+
+**shell_sort is prefetch-sensitive, and `next_line` wins by a wide margin.** Without prefetching, IPC is only 0.28. The L1D has 2.29M LOAD misses (MPKI 22.9), each of which waits ~212 cycles for DRAM. Shell sort's inner loops scan the array sequentially, so the next block is very likely to be used soon. `next_line` removes 60% of the demand misses (2.29M → 0.93M) and cuts L2C demand loads by 82%. The average L1D miss latency falls from 211.7 to 145.2 cycles, because many remaining misses merge with prefetches already in flight. Cycles drop by 48%, a 1.93× speedup.
+
+**Accuracy is misleading for `next_line`.** Its Accuracy is only 6.6%, yet it is by far the best prefetcher. `next_line` sends a request on every L1D access, and 78.5% of the issued prefetches (13.2M of 16.8M) find the block already in L1D. These redundant prefetches cost L1D queue/tag bandwidth but create no memory traffic, and they can never be counted as useful. Only 1.20M prefetches actually reach L2C, and 1.10M of them are useful (≈ 92% if counted at that level). The Coverage estimate of 54% matches the 60% drop in demand misses much better than Accuracy does.
+
+**`ip_stride` is accurate but trains rarely on shell_sort.** Its Accuracy is 42.5%: almost every prefetch that left L1D for L2C was used (240,645 useful out of 240,652 L2C prefetch accesses, 6 useless). But it issued only 566K prefetches, 30× fewer than `next_line`, so it covers only 11% of the misses (2.29M → 1.88M) and gives a 1.14× speedup. The reason lies in the implementation. A table entry is updated on every access by an IP, and strides are measured in cache blocks. A load that walks an array element by element produces the stride sequence 0, 0, …, 0, +1, 0, …, so two consecutive equal non-zero strides (the trigger condition) are rare. It triggers only for IPs whose consecutive accesses jump by a constant number of blocks, for example the large-gap comparisons in early shell-sort passes. Even then the lookahead stays within the 4 KiB page and has degree 3. In short, `ip_stride` has high precision and low coverage, while `next_line` has low precision and high coverage. On a sequential, DRAM-bound workload, coverage matters much more.
+
+**gemm is not prefetch-sensitive on this platform.** The L1D LOAD miss rate is only 0.96% (271,881 misses in 28.26M loads, MPKI 2.7). The 48 KiB L1D already captures most of the reuse in the measured window, and IPC (0.853) is limited by the core rather than by memory. Neither prefetcher changes much:
+- `next_line` issues 2.46M prefetches, but 88.8% already hit in L1D. Of the 7,579 that reach L2C, 3,325 are useful, so Accuracy is 0.13% and Coverage 1.2%. It removes about 1.2K demand misses and saves 273K cycles, a speedup of 1.0023.
+- `ip_stride` trains once in the whole window: 482 requests, of which only 1 was issued. The other 481 were retries rejected because the L1D prefetch queue was full, since `ip_stride` retries a failed prefetch every cycle. That prefetch hit in L1D and was not useful. Its counters and cycle count are identical to `no` (Speedup exactly 1.0000). The few misses gemm does have do not come from IPs with a repeating non-zero block stride, so the prefetcher is never activated.
+
+### Summary
+
+- `next_line` is the best L1D prefetcher on both workloads: 1.93× on shell_sort and 1.002× on gemm. `ip_stride` gives 1.14× on shell_sort and 1.00× on gemm.
+- Accuracy and Coverage must be read together with Speedup. `next_line` has the lowest Accuracy but the highest Coverage and Speedup, because most of its "inaccurate" prefetches are redundant L1D hits that cost no memory bandwidth. `ip_stride` is precise but covers too few misses to matter.
+- A prefetcher only helps when the workload is miss-bound. shell_sort spends most of its time waiting on DRAM, so it benefits a lot. gemm misses on fewer than 1% of loads, so no prefetcher can make it noticeably faster.
+- These observations motivate Part 3: a prefetcher that keeps `next_line`'s coverage on sequential streams while filtering redundant requests (such as prefetches for blocks already in L1D), and that can also capture patterns `ip_stride` misses, such as per-page delta patterns.
