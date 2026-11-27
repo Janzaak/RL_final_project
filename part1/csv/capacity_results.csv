@@ -1,0 +1,5 @@
+config,trace,instructions,cycles,ipc,L1D_sets,L1D_ways,L1D_KiB,L1D_mshr,L1D_hit_lat,L1D_fill_lat,L2C_sets,L2C_ways,L2C_KiB,L2C_mshr,L2C_hit_lat,L2C_fill_lat,L1D+L2C_KiB,L1D_load_access,L1D_load_hit,L1D_load_miss,L1D_load_miss_merge,L1D_load_miss_rate,L1D_load_mpki,L2C_load_access,L2C_load_hit,L2C_load_miss,L2C_load_miss_merge,L2C_load_miss_rate,L2C_load_mpki
+baseline,traces/cache-capacity.champsimtrace.xz,100000000,143207464,0.6983,64,12,48,16,2,3,2048,16,2048,20,8,9,2096,22222170,0,22222170,0,1.0,222.2217,22222169,22222169,0,0,0.0,0.0
+part1_3_1,traces/cache-capacity.champsimtrace.xz,100000002,69806747,1.4325,256,11,176,16,3,4,2048,15,1920,20,8,9,2096,22222188,15950838,6271350,0,0.282211,62.7135,6271350,6271350,0,0,0.0,0.0
+part1_3_2,traces/cache-capacity.champsimtrace.xz,100000003,78130636,1.2799,256,27,432,16,5,5,2048,13,1664,20,8,8,2096,22222238,16666680,5555558,0,0.25,55.5556,5555558,5555558,0,0,0.0,0.0
+part1_3_3,traces/cache-capacity.champsimtrace.xz,100000002,116685244,0.857,256,7,112,16,3,3,1024,31,1984,20,8,9,2096,22222216,6292081,15930135,0,0.716856,159.3013,15930135,15930135,0,0,0.0,0.0

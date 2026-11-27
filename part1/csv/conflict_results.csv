@@ -1,0 +1,5 @@
+config,trace,instructions,cycles,ipc,L1D_sets,L1D_ways,L1D_KiB,L1D_mshr,L1D_hit_lat,L1D_fill_lat,L2C_sets,L2C_ways,L2C_KiB,L2C_mshr,L2C_hit_lat,L2C_fill_lat,L1D+L2C_KiB,L1D_load_access,L1D_load_hit,L1D_load_miss,L1D_load_miss_merge,L1D_load_miss_rate,L1D_load_mpki,L2C_load_access,L2C_load_hit,L2C_load_miss,L2C_load_miss_merge,L2C_load_miss_rate,L2C_load_mpki
+baseline,traces/cache-conflict.champsimtrace.xz,100000003,188888148,0.5294,64,12,48,16,2,3,2048,16,2048,20,8,9,2096,22222202,64,22222138,2,0.999997,222.2214,22222135,22222135,0,0,0.0,0.0
+part1_4_1,traces/cache-conflict.champsimtrace.xz,100000002,162499356,0.6154,128,6,48,16,2,2,2048,16,2048,20,8,9,2096,22222191,2777792,19444399,2,0.874999,194.444,19444395,19444395,0,0,0.0,0.0
+part1_4_2,traces/cache-conflict.champsimtrace.xz,100000003,188888148,0.5294,64,12,48,16,2,3,2048,16,2048,20,8,9,2096,22222202,64,22222138,2,0.999997,222.2214,22222135,22222135,0,0,0.0,0.0
+part1_4_3,traces/cache-conflict.champsimtrace.xz,100000002,66666535,1.5,32,24,48,16,2,3,2048,16,2048,20,8,9,2096,22222197,22222197,0,0,0.0,0.0,0,0,0,0,N/A,0.0
