@@ -55,6 +55,11 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
         self.return_opportunity_slot = torch.full((n, 2), -1, dtype=torch.long, device=self.device)
         self.return_opportunity_pending = torch.zeros((n, 2), dtype=torch.bool, device=self.device)
         self.return_hit_pending = torch.zeros((n, 2), dtype=torch.bool, device=self.device)
+        # Real returns: a non-serve hit by this player after which the shuttle crosses the net to the
+        # opponent's half. return_event is a one-step flag read by the return_success reward term.
+        self.real_return_pending = torch.zeros((n, 2), dtype=torch.bool, device=self.device)
+        self.return_event = torch.zeros((n, 2), dtype=torch.bool, device=self.device)
+        self.real_return_count = torch.zeros((n, 2), dtype=torch.long, device=self.device)
 
         self.agent_state = torch.full((n, 2), self.READY, dtype=torch.long, device=self.device)
 
@@ -171,6 +176,10 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
         hit_ids = self.just_hit.nonzero(as_tuple=False)
         if hit_ids.numel() > 0:
             self.next_hitter[hit_ids[:, 0]] = 1 - hit_ids[:, 1]
+        # Any hit after the first one of the rally is a return attempt (the first one is the serve).
+        non_serve_hit = self.just_hit & (self.hit_count.sum(dim=1, keepdim=True) >= 2)
+        self.real_return_pending &= ~self.just_hit  # a new hit by a player supersedes its old attempt
+        self.real_return_pending |= non_serve_hit
 
         self.agent_state[self.just_hit[:, 1], 0] = self.READY
         self.agent_state[self.just_hit[:, 0], 1] = self.READY
@@ -262,6 +271,7 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
         """Record whether each receive opportunity produces a successful return."""
         local = self.curr_shuttle_pos_w - self.scene.env_origins
         previous_local = self.prev_shuttle_pos_w - self.scene.env_origins
+        self.return_event.zero_()
         for side in range(2):
             self.return_hit_pending[self.just_hit[:, side], side] = True
             if side == 0:
@@ -269,6 +279,10 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
             else:
                 crossed = (previous_local[:, 0] >= 0.0) & (local[:, 0] < 0.0)
             successful_cross = crossed & (~self.net_fault) & (self.last_hitter == side)
+            real_return = successful_cross & self.real_return_pending[:, side]
+            self.return_event[:, side] = real_return
+            self.real_return_pending[real_return, side] = False
+            self.real_return_count[:, side] += real_return.long()
             success = successful_cross & self.return_opportunity_pending[:, side] & self.return_hit_pending[:, side]
             success_ids = success.nonzero(as_tuple=False).squeeze(-1)
             if len(success_ids):
@@ -296,6 +310,15 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
         double_hit_fault_rate = self.double_hit_fault[env_ids].float().mean()
         # Fraction of episodes in which the server touched the shuttle (a legal or illegal serve).
         serve_rate = ((self.hit_count[env_ids].sum(dim=1) > 0) | self.serve_height_fault[env_ids]).float().mean()
+        # Real return metrics over episodes with a valid serve (hit_count > 0 for the opening hitter).
+        opener = self.initial_hitter[env_ids]
+        rows = torch.arange(len(env_ids), device=self.device)
+        hits = self.hit_count[env_ids]
+        served = hits[rows, opener] > 0
+        receiver_returned = self.real_return_count[env_ids][rows, 1 - opener] > 0
+        n_served = served.float().sum().clamp(min=1.0)
+        real_return_rate = (served & receiver_returned).float().sum() / n_served
+        receiver_touch_rate = (served & (hits[rows, 1 - opener] > 0)).float().sum() / n_served
         super()._reset_idx(env_ids)
         for key in list(self.extras["log"]):
             if key.startswith("Episode_Reward/"):
@@ -310,6 +333,12 @@ class DualAgentBadmintonEnv(ManagerBasedRLEnv):
         self.extras["log"]["Metrics/Rally/serve_rate"] = serve_rate
         self.extras["log"]["Metrics/Rally/serve_height_fault_rate"] = serve_height_fault_rate
         self.extras["log"]["Metrics/Rally/double_hit_fault_rate"] = double_hit_fault_rate
+        # Unlike player_*_return_rate (which also counts the serve), these only count the receiver.
+        self.extras["log"]["Metrics/Rally/receiver_touch_rate"] = receiver_touch_rate
+        self.extras["log"]["Metrics/Rally/real_return_rate"] = real_return_rate
+        self.real_return_pending[env_ids] = False
+        self.return_event[env_ids] = False
+        self.real_return_count[env_ids] = 0
         self._in_contact[env_ids] = False
         self.serve_height_fault[env_ids] = False
         self.double_hit_fault[env_ids] = False

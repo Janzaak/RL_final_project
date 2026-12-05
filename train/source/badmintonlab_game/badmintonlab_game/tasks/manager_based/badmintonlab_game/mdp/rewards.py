@@ -198,6 +198,16 @@ def agent_rally_result_reward(env: ManagerBasedRLEnv, side: int) -> torch.Tensor
     return (won.float() - lost.float()) * _event_scale(env)
 
 
+def agent_return_success_reward(env: ManagerBasedRLEnv, side: int) -> torch.Tensor:
+    """One-shot reward when this player's non-serve hit sends the shuttle over the net.
+
+    The event (``env.return_event``) fires once per return, the step the shuttle crosses the net
+    plane towards the opponent without a net fault. The serve never counts. ``weight`` is the total
+    reward per successful return (event-scaled like ``rally_result``).
+    """
+    return env.return_event[:, side].float() * _event_scale(env)
+
+
 def robot_fallen(
     env: ManagerBasedRLEnv,
     asset_cfg: SceneEntityCfg,

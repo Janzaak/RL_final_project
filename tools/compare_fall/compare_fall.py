@@ -92,10 +92,17 @@ def main(env_cfg, _agent_cfg):
     server_fell_after = torch.zeros(n, dtype=torch.bool, device=dev)
     serve_height = torch.full((n,), float("nan"), device=dev)
     steps_in_rally = torch.zeros(n, dtype=torch.long, device=dev)
+    # Eval env only: did the shuttle reach the other half after the serve / after the receiver's hit,
+    # and how many valid hits the rally had. Player 0 owns x < net_x, player 1 x >= net_x.
+    net_x = float(u.cfg.court.net_x) if not is_train else 0.0
+    serve_crossed = torch.zeros(n, dtype=torch.bool, device=dev)
+    return_crossed = torch.zeros(n, dtype=torch.bool, device=dev)
+    n_hits = torch.zeros(n, dtype=torch.long, device=dev)
 
     S = {k: 0 for k in ("rallies", "served", "received", "fall_any_robot_rally", "robot_rallies",
                         "server_fell_before_serve", "server_fell_after_serve", "receiver_fell",
-                        "serve_over_1_15", "timeouts")}
+                        "serve_over_1_15", "timeouts", "serve_crossed", "return_crossed",
+                        "receiver_won", "server_won", "p0_won", "p1_won", "hits", "rally_3plus_hits")}
     serve_heights, rally_steps = [], []
 
     for step in range(args_cli.max_steps):
@@ -135,6 +142,11 @@ def main(env_cfg, _agent_cfg):
             sf = fallen[ar, server] & live
             server_fell_before |= sf & ~served
             server_fell_after |= sf & served
+            if not is_train:
+                shuttle_half = ((shuttle.data.root_pos_w[:, 0] - u.scene.env_origins[:, 0]) >= net_x).long()
+                serve_crossed |= live & served & (shuttle_half == 1 - server)
+                return_crossed |= live & recv_seen & (shuttle_half == server)
+                n_hits += (u.just_hit.sum(dim=1) * live).long()
 
         ids = done.nonzero(as_tuple=False).flatten()
         if ids.numel():
@@ -151,7 +163,22 @@ def main(env_cfg, _agent_cfg):
             S["serve_over_1_15"] += int((h > 1.15).sum())
             serve_heights += h.tolist()
             rally_steps += steps_in_rally[ids].tolist()
+            if not is_train:
+                win = info["rally_winner"].to(dev).long()[ids]
+                srv = server[ids]
+                was_served = served[ids]
+                S["serve_crossed"] += int(serve_crossed[ids].sum())
+                S["return_crossed"] += int(return_crossed[ids].sum())
+                S["receiver_won"] += int((was_served & (win == 1 - srv)).sum())
+                S["server_won"] += int((was_served & (win == srv)).sum())
+                S["p0_won"] += int((win == 0).sum())
+                S["p1_won"] += int((win == 1).sum())
+                S["hits"] += int(n_hits[ids].sum())
+                S["rally_3plus_hits"] += int((n_hits[ids] >= 3).sum())
             # start bookkeeping for the new rally
+            serve_crossed[ids] = False
+            return_crossed[ids] = False
+            n_hits[ids] = 0
             server[ids] = server_now()[ids]
             served[ids] = False
             recv_seen[ids] = False
@@ -181,6 +208,18 @@ def main(env_cfg, _agent_cfg):
         "serve_over_1.15m_%": pct(S["serve_over_1_15"], S["served"]),
         "timeouts": S["timeouts"],
     }
+    if not is_train:
+        # Real returns: "receive_rate" above only means the receiver's racket touched the shuttle.
+        res.update({
+            "serve_over_net_%": pct(S["serve_crossed"], S["served"]),
+            "return_over_net_%": pct(S["return_crossed"], S["served"]),
+            "receiver_won_%": pct(S["receiver_won"], S["served"]),
+            "server_won_%": pct(S["server_won"], S["served"]),
+            "rally_3plus_hits_%": pct(S["rally_3plus_hits"], S["served"]),
+            "mean_hits_per_rally": round(S["hits"] / S["rallies"], 2) if S["rallies"] else None,
+            "player_0_won": S["p0_won"],
+            "player_1_won": S["p1_won"],
+        })
     print("[CMP-RESULT] " + json.dumps(res, ensure_ascii=False), flush=True)
     if args_cli.out:
         with open(args_cli.out, "w") as f:

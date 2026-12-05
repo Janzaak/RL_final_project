@@ -244,6 +244,8 @@ class Player0RewardsCfg:
         },
     )
     rally_result = RewTerm(func=mdp.agent_rally_result_reward, weight=10.0, params={"side": 0})
+    # Reward per real return (non-serve hit that crosses the net). Off by default; enabled by the ret* variants.
+    return_success = RewTerm(func=mdp.agent_return_success_reward, weight=0.0, params={"side": 0})
 
 
 @configclass
@@ -319,6 +321,7 @@ class Player1RewardsCfg:
         },
     )
     rally_result = RewTerm(func=mdp.agent_rally_result_reward, weight=10.0, params={"side": 1})
+    return_success = RewTerm(func=mdp.agent_return_success_reward, weight=0.0, params={"side": 1})
 
 
 @configclass

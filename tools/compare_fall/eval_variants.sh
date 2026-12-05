@@ -4,17 +4,24 @@
 #   bash eval_variants.sh "1 2"                 # all variants, newest-but-one checkpoint, on GPUs 1 and 2
 #   ITER=3000 bash eval_variants.sh "1 2"       # a specific iteration (model_<ITER>.pt) for every variant
 #   VARIANTS="base strict" bash eval_variants.sh "1"
+#   VARIANTS=ret ITER=5500 bash eval_variants.sh "0 1 2 3 4 5 6 7"   # only the 16 return-reward runs
 #
-# Each variant's policy plays both sides; prints serve / fall / receive statistics (see compare_fall.py).
-# B-grade targets: serve >= 80%, serve over 1.15 m ~ 0%, server falls after serve < 20%, receive >= 30%.
+# Each variant's policy plays both sides; prints serve / fall / return statistics (see compare_fall.py).
+# Pick models by retNet% (real return over the net) and rcvWon%, not touch% (racket contact only).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 RL=$(cd "$HERE/../.." && pwd)
 RUNS=$RL/train/logs/rsl_rl/badmintonlab_game
 TRAIN_PY=/lizekai/xinze/envs/rl_train/bin/python
 TEST_PY=/lizekai/xinze/envs/rl_test/bin/python
+# Machines without libGLU.so.1 (e.g. rsi5): Isaac Sim hangs at start-up unless it can find one.
+if ! ldconfig -p | grep -q 'libGLU\.so\.1'; then
+    export LD_LIBRARY_PATH=/lizekai/xinze/envs/extra_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+fi
 read -r -a GPUS <<< "${1:?usage: bash $0 \"<gpu ids>\"}"
-VARIANTS=${VARIANTS:-"base resume fall30 up3 up0 strict resume_fall30 rcv rcv_ent rcv_soft rcv_soft_ent rcv_fall10 rcv_slow rcv_scratch"}
+RET_SWEEP="ret3 ret5 ret10 ret20 ret5_oq ret10_oq ret5_fall10 ret5_ent1 ret5_win10 ret5_appr8 ret5_s2 ret5_s3 ret10_s2 ret5_oq_s2 ret10_oq_s2 ret5_fall10_s2"
+VARIANTS=${VARIANTS:-"base resume fall30 up3 up0 strict resume_fall30 rcv rcv_ent rcv_soft rcv_soft_ent rcv_fall10 rcv_slow rcv_scratch $RET_SWEEP"}
+[[ $VARIANTS == ret ]] && VARIANTS=$RET_SWEEP
 NUM_ENVS=${NUM_ENVS:-64}
 MAX_STEPS=${MAX_STEPS:-2000}
 OUT_ROOT=$HERE/results/$(date +%m%d_%H%M)
@@ -53,7 +60,7 @@ for j in "${jobs_list[@]}"; do
 done
 wait
 
-printf "\n%-14s %-6s %-8s %-8s %-10s %-10s %-8s %-9s %-7s\n" variant iter rallies serve% srvFall% recvFall% recv% "srv>1.15%" srv_h
+printf "\n%-14s %-6s %-8s %-8s %-10s %-10s %-8s %-9s %-7s %-8s %-8s %-8s %-8s %-6s\n" variant iter rallies serve% srvFall% recvFall% touch% "srv>1.15%" srv_h srvNet% retNet% rcvWon% 3hits% hits
 for j in "${jobs_list[@]}"; do
     IFS='|' read -r v it d <<< "$j"
     [[ -f $d/result.json ]] || { printf "%-14s %-6s (no result)\n" "$v" "$it"; continue; }
@@ -62,10 +69,13 @@ import json, sys
 r = json.load(open(sys.argv[1]))
 f = lambda k: "-" if r.get(k) is None else str(r[k])
 print(f"{sys.argv[2]:<14} {sys.argv[3]:<6} {f('rallies'):<8} {f('serve_rate_%'):<8} {f('server_fell_after_serve_%'):<10} "
-      f"{f('receiver_fell_%'):<10} {f('receive_rate_given_serve_%'):<8} {f('serve_over_1.15m_%'):<9} {f('serve_height_median_m'):<7}")
+      f"{f('receiver_fell_%'):<10} {f('receive_rate_given_serve_%'):<8} {f('serve_over_1.15m_%'):<9} {f('serve_height_median_m'):<7} "
+      f"{f('serve_over_net_%'):<8} {f('return_over_net_%'):<8} {f('receiver_won_%'):<8} {f('rally_3plus_hits_%'):<8} {f('mean_hits_per_rally'):<6}")
 PY
 done
 echo
 echo "serve% = server touched the shuttle; srvFall% = server fell after serving; recvFall% = receiver fell;"
-echo "recv% = receiver hit the serve back (given a serve). Policies + JSON in: $OUT_ROOT"
+echo "touch% = receiver's racket touched the serve (NOT a real return); srvNet% = serve reached the receiver's half;"
+echo "retNet% = after the receiver's touch the shuttle reached the server's half (real return); rcvWon% = receiver won the rally;"
+echo "3hits% = rallies with >= 3 valid hits; hits = mean valid hits per rally. All % are of served rallies. Policies + JSON in: $OUT_ROOT"
 echo "Pick the best, then: bash $RL/test/eval_ckpt.sh <run_dir>/model_<iter>.pt  (video + submission folder)"

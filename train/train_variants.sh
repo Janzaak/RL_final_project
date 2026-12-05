@@ -6,9 +6,16 @@
 #   bash train_variants.sh <variant> <gpu> [extra args]  # launch one variant
 #   bash train_variants.sh stop <variant|all>            # stop one / all variants
 #   bash train_variants.sh status                        # latest iteration + key metrics of each variant
+#   bash train_variants.sh many "<variants>" "<gpus>"    # launch a list of variants, one per GPU (in order)
+#   bash train_variants.sh group rsi                     # launch the 8 return-reward runs planned for rsi (GPUs 0-7)
+#   bash train_variants.sh group rsi5                    # ... and the other 8 for rsi5 (GPUs 0-7)
+#
+# A "_s<N>" suffix runs any variant with random seed N, e.g. ret5_s2 (the run is named v_ret5_s2).
+# Before launching, a GPU that already uses > BUSY_MIB of memory is skipped (FORCE=1 to launch anyway).
+# DRY_RUN=1 only prints what would be launched.
 #
 # Env options: NUM_ENVS [2048] courts per GPU, ITERS_SCRATCH [6000], ITERS_RESUME [3000],
-#              RESUME_CKPT [model_14999.pt of run 2026-11-21_08-57-36]
+#              RESUME_CKPT [model_14999.pt of run 2026-11-21_08-57-36], BUSY_MIB [2000], FORCE [0]
 #
 # All variants use the evaluation-aligned physics (1 ms x 20) and rules (serve <= 1.15 m, double hit),
 # plus the fall termination. Defaults (from dual_agent_env_cfg.py): fall cost -15, upright +1/s,
@@ -26,10 +33,17 @@ RCV_CKPT=${RCV_CKPT:-$TRAIN_DIR/logs/rsl_rl/badmintonlab_game/2026-11-25_08-23-1
 ITERS_RCV=${ITERS_RCV:-5000}
 LIBGLU_DIR=/lizekai/xinze/envs/extra_lib  # for machines without libGLU.so.1
 LOG_DIR=$TRAIN_DIR/logs_variants
+BUSY_MIB=${BUSY_MIB:-2000}
+FORCE=${FORCE:-0}
 mkdir -p "$LOG_DIR"
 
 VARIANTS=(base resume fall30 up3 up0 strict resume_fall30
-          rcv rcv_ent rcv_soft rcv_soft_ent rcv_fall10 rcv_slow rcv_scratch)
+          rcv rcv_ent rcv_soft rcv_soft_ent rcv_fall10 rcv_slow rcv_scratch
+          ret3 ret5 ret10 ret20 ret5_oq ret10_oq ret5_fall10 ret5_ent1 ret5_win10 ret5_appr8)
+
+# Return-reward sweep on all 16 GPUs (2026-11-29): 10 settings + a second / third seed of the main ones.
+GROUP_rsi="ret3 ret5 ret10 ret20 ret5_oq ret10_oq ret5_fall10 ret5_ent1"
+GROUP_rsi5="ret5_win10 ret5_appr8 ret5_s2 ret5_s3 ret10_s2 ret5_oq_s2 ret10_oq_s2 ret5_fall10_s2"
 
 fall_w() { echo "env.rewards.fallen.weight=$1 env.player_1_rewards.fallen.weight=$1"; }
 up_w()   { echo "env.rewards.upright.weight=$1 env.player_1_rewards.upright.weight=$1"; }
@@ -47,6 +61,9 @@ both() { echo "env.rewards.$1 env.player_1_rewards.$1"; }  # $1 = <term>.<field>
 rcv_w()  { echo "$(both interval_approach.weight=-4.0) $(both interval_approach.params.distance_sigma=1.0)"; }
 soft_w() { echo "$(both rally_result.weight=3.0)"; }  # weaker incentive to ace the serve (default 10)
 ENT="agent.algorithm.entropy_coef=0.005"              # more exploration (default 0.001)
+# Reward per real return: a non-serve hit after which the shuttle crosses the net (default 0 = off).
+ret_w()  { echo "$(both return_success.weight=$1)"; }
+RCV_SCRATCH="scratch $(rcv_w) $(soft_w) $ENT"         # rcv_scratch settings, the base of the ret* variants
 
 describe() {
     case $1 in
@@ -64,6 +81,17 @@ describe() {
         rcv_fall10)    echo "rcv + rally result 3 + entropy 0.005 + fall -10";;
         rcv_slow)      echo "rcv + rally result 3 + entropy 0.005 + target shot speed 6 m/s";;
         rcv_scratch)   echo "from scratch | same rewards as rcv_soft_ent";;
+        ret3)          echo "rcv_scratch + return reward 3";;
+        ret5)          echo "rcv_scratch + return reward 5";;
+        ret10)         echo "rcv_scratch + return reward 10";;
+        ret20)         echo "rcv_scratch + return reward 20";;
+        ret5_oq)       echo "rcv_scratch + return reward 5 + outgoing shot quality -2 (default -0.25)";;
+        ret10_oq)      echo "rcv_scratch + return reward 10 + outgoing shot quality -2";;
+        ret5_fall10)   echo "rcv_scratch + return reward 5 + fall -10";;
+        ret5_ent1)     echo "rcv_scratch + return reward 5, entropy back to 0.001";;
+        ret5_win10)    echo "rcv_scratch + return reward 5, rally result back to 10";;
+        ret5_appr8)    echo "rcv_scratch + return reward 5 + approach -8 (instead of -4)";;
+        *_s[0-9]*)     echo "$(describe "${1%_s*}") | seed ${1##*_s}";;
         *) return 1;;
     esac
 }
@@ -83,7 +111,19 @@ variant_args() {  # prints: <mode> <hydra overrides...>
         rcv_soft_ent)  echo "rcv $(rcv_w) $(soft_w) $ENT";;
         rcv_fall10)    echo "rcv $(rcv_w) $(soft_w) $ENT $(fall_w -10.0)";;
         rcv_slow)      echo "rcv $(rcv_w) $(soft_w) $ENT $(both outgoing_quality.params.target_speed=6.0)";;
-        rcv_scratch)   echo "scratch $(rcv_w) $(soft_w) $ENT";;
+        rcv_scratch)   echo "$RCV_SCRATCH";;
+        ret3)          echo "$RCV_SCRATCH $(ret_w 3.0)";;
+        ret5)          echo "$RCV_SCRATCH $(ret_w 5.0)";;
+        ret10)         echo "$RCV_SCRATCH $(ret_w 10.0)";;
+        ret20)         echo "$RCV_SCRATCH $(ret_w 20.0)";;
+        ret5_oq)       echo "$RCV_SCRATCH $(ret_w 5.0) $(both outgoing_quality.weight=-2.0)";;
+        ret10_oq)      echo "$RCV_SCRATCH $(ret_w 10.0) $(both outgoing_quality.weight=-2.0)";;
+        ret5_fall10)   echo "$RCV_SCRATCH $(ret_w 5.0) $(fall_w -10.0)";;
+        # The next three spell the settings out: Hydra rejects the same key given twice.
+        ret5_ent1)     echo "scratch $(rcv_w) $(soft_w) $(ret_w 5.0)";;
+        ret5_win10)    echo "scratch $(rcv_w) $ENT $(ret_w 5.0)";;
+        ret5_appr8)    echo "scratch $(both interval_approach.weight=-8.0) $(both interval_approach.params.distance_sigma=1.0) $(soft_w) $ENT $(ret_w 5.0)";;
+        *_s[0-9]*)     variant_args "${1%_s*}";;  # same settings; the seed is added in launch()
         *) echo "Unknown variant: $1 (see: bash $0 list)" >&2; return 1;;
     esac
 }
@@ -103,8 +143,23 @@ launch() {  # $1 variant, $2 gpu, rest: extra args
     else
         iters=$ITERS_SCRATCH
     fi
+    if [[ $v =~ _s([0-9]+)$ ]]; then
+        set -- --seed "${BASH_REMATCH[1]}" "$@"
+    fi
+    if [[ ${DRY_RUN:-0} == 1 ]]; then
+        # shellcheck disable=SC2086
+        echo "[dry run] GPU $gpu: train.py --num_envs $NUM_ENVS --max_iterations $iters --run_name v_$v" \
+             "${resume_args[*]} $overrides $*"
+        return 0
+    fi
     if pgrep -f -- "--run_name v_${v}( |$)" >/dev/null; then
         echo "Variant $v is already running; stop it first (bash $0 stop $v)" >&2; return 1
+    fi
+    local used
+    used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -i "$gpu" 2>/dev/null | tr -d ' ' || true)
+    [[ -n $used ]] || { echo "Skip $v: GPU $gpu not found on $(hostname)" >&2; return 1; }
+    if (( used > BUSY_MIB )) && [[ $FORCE != 1 ]]; then
+        echo "Skip $v: GPU $gpu on $(hostname) already uses $used MiB (free it, or FORCE=1)" >&2; return 1
     fi
     if ! ldconfig -p | grep 'libGLU\.so\.1' >/dev/null; then
         export LD_LIBRARY_PATH=$LIBGLU_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
@@ -118,11 +173,11 @@ launch() {  # $1 variant, $2 gpu, rest: extra args
 }
 
 status() {
-    printf "%-14s %-12s %-8s %-8s %-8s %-8s %-8s\n" variant iteration ep_len fallen serve srv_hi dbl_hit
+    printf "%-14s %-12s %-8s %-8s %-8s %-8s %-8s %-8s %-8s\n" variant iteration ep_len fallen serve srv_hi dbl_hit touch return
     local v f
-    for v in "${VARIANTS[@]}"; do
-        f=$LOG_DIR/$v.log
+    for f in "$LOG_DIR"/*.log; do  # every launched variant, including _s<N> seeds
         [[ -f $f ]] || continue
+        v=$(basename "$f" .log)
         awk -v v="$v" '
             /Learning iteration/ { match($0, /[0-9]+\/[0-9]+/); it = substr($0, RSTART, RLENGTH) }
             /Mean episode length/ { el = $NF }
@@ -130,10 +185,14 @@ status() {
             /Metrics\/Rally\/serve_rate/ { sr = $NF }
             /serve_height_fault_rate/ { sh = $NF }
             /double_hit_fault_rate/ { dh = $NF }
+            /receiver_touch_rate/ { tr = $NF }
+            /real_return_rate/ { rr = $NF }
             /Traceback/ { err = 1 }
-            END { printf "%-14s %-12s %-8s %-8s %-8s %-8s %-8s%s\n", v, it, el, fa, sr, sh, dh, (err ? "  <-- ERROR, see log" : "") }' "$f"
+            END { printf "%-14s %-12s %-8s %-8s %-8s %-8s %-8s %-8s %-8s%s\n", v, it, el, fa, sr, sh, dh,
+                         (tr == "" ? "-" : tr), (rr == "" ? "-" : rr), (err ? "  <-- ERROR, see log" : "") }' "$f"
     done
-    echo "fallen = share of episodes ended by a fall; serve = share where the server touched the shuttle."
+    echo "fallen = share of episodes ended by a fall; serve = share where the server touched the shuttle;"
+    echo "touch = receiver touched the serve; return = receiver sent it back over the net (both per served episode)."
 }
 
 case ${1:-} in
@@ -144,7 +203,24 @@ case ${1:-} in
         (( ${#GPUS[@]} >= ${#VARIANTS[@]} )) || echo "Note: ${#GPUS[@]} GPUs for ${#VARIANTS[@]} variants; launching the first ${#GPUS[@]}."
         for i in "${!VARIANTS[@]}"; do
             (( i < ${#GPUS[@]} )) || break
-            launch "${VARIANTS[$i]}" "${GPUS[$i]}"
+            launch "${VARIANTS[$i]}" "${GPUS[$i]}" || true
+        done;;
+    many|group)
+        if [[ $1 == group ]]; then
+            g=${2:?usage: bash $0 group <rsi|rsi5> [\"<gpu ids>\"]}
+            var="GROUP_$g"
+            [[ -n ${!var:-} ]] || { echo "Unknown group: $g (rsi or rsi5)" >&2; exit 1; }
+            read -r -a VS <<< "${!var}"
+            read -r -a GPUS <<< "${3:-0 1 2 3 4 5 6 7}"
+        else
+            read -r -a VS <<< "${2:?usage: bash $0 many \"<variants>\" \"<gpu ids>\"}"
+            read -r -a GPUS <<< "${3:?usage: bash $0 many \"<variants>\" \"<gpu ids>\"}"
+        fi
+        (( ${#GPUS[@]} >= ${#VS[@]} )) || echo "Note: ${#GPUS[@]} GPUs for ${#VS[@]} variants; launching the first ${#GPUS[@]}."
+        for i in "${!VS[@]}"; do
+            (( i < ${#GPUS[@]} )) || break
+            launch "${VS[$i]}" "${GPUS[$i]}" || true
+            sleep 5  # stagger the Isaac Sim start-ups
         done;;
     stop)
         t=${2:?usage: bash $0 stop <variant|all>}
@@ -154,7 +230,7 @@ case ${1:-} in
     status)
         status;;
     ""|-h|--help)
-        sed -n 2,16p "$0";;
+        sed -n 2,23p "$0";;
     *)
         launch "$1" "${2:?usage: bash $0 <variant> <gpu>}" "${@:3}";;
 esac
