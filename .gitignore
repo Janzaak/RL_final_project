@@ -49,3 +49,7 @@ traces/cache-conflict.champsimtrace.xz
 proj*.pdf
 lab*_run.sh
 lab*_config.json
+
+lab3-paper-Hyperion.pdf
+generate_cache_trace.py
+lab3-auto-run.py
