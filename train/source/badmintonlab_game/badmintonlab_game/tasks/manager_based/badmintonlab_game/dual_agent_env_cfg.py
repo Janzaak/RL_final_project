@@ -8,6 +8,7 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.utils import configclass
+from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 
 from badmintonlab_game.assets.robots.booster import T1_ACTION_SCALE
 
@@ -48,15 +49,25 @@ class DualObservationsCfg:
             params={"asset_cfg": SceneEntityCfg("robot_0"), "shuttle_cfg": SceneEntityCfg("shuttle")},
         )
         opponent_heading_court = ObsTerm(
-            func=mdp.canonical_robot_heading_court, params={"asset_cfg": SceneEntityCfg("robot_1"), "side": 0}
+            func=mdp.canonical_robot_heading_court,
+            params={"asset_cfg": SceneEntityCfg("robot_1"), "side": 0},
+            noise=Unoise(n_min=0.0, n_max=0.0),
         )
         opponent_pos_court = ObsTerm(
-            func=mdp.canonical_robot_pos_court, params={"asset_cfg": SceneEntityCfg("robot_1"), "side": 0}
+            func=mdp.canonical_robot_pos_court,
+            params={"asset_cfg": SceneEntityCfg("robot_1"), "side": 0},
+            noise=Unoise(n_min=0.0, n_max=0.0),
         )
         opponent_projected_gravity = ObsTerm(
-            func=mdp.projected_gravity, params={"asset_cfg": SceneEntityCfg("robot_1")}
+            func=mdp.projected_gravity,
+            params={"asset_cfg": SceneEntityCfg("robot_1")},
+            noise=Unoise(n_min=0.0, n_max=0.0),
         )
-        opponent_joint_pos = ObsTerm(func=mdp.joint_pos_rel, params={"asset_cfg": SceneEntityCfg("robot_1")})
+        opponent_joint_pos = ObsTerm(
+            func=mdp.joint_pos_rel,
+            params={"asset_cfg": SceneEntityCfg("robot_1")},
+            noise=Unoise(n_min=0.0, n_max=0.0),
+        )
         base_lin_vel = ObsTerm(func=mdp.base_lin_vel, params={"asset_cfg": SceneEntityCfg("robot_0")})
         base_ang_vel = ObsTerm(func=mdp.base_ang_vel, params={"asset_cfg": SceneEntityCfg("robot_0")})
         projected_gravity = ObsTerm(func=mdp.projected_gravity, params={"asset_cfg": SceneEntityCfg("robot_0")})
@@ -85,15 +96,25 @@ class DualObservationsCfg:
             params={"asset_cfg": SceneEntityCfg("robot_1"), "shuttle_cfg": SceneEntityCfg("shuttle")},
         )
         opponent_heading_court = ObsTerm(
-            func=mdp.canonical_robot_heading_court, params={"asset_cfg": SceneEntityCfg("robot_0"), "side": 1}
+            func=mdp.canonical_robot_heading_court,
+            params={"asset_cfg": SceneEntityCfg("robot_0"), "side": 1},
+            noise=Unoise(n_min=0.0, n_max=0.0),
         )
         opponent_pos_court = ObsTerm(
-            func=mdp.canonical_robot_pos_court, params={"asset_cfg": SceneEntityCfg("robot_0"), "side": 1}
+            func=mdp.canonical_robot_pos_court,
+            params={"asset_cfg": SceneEntityCfg("robot_0"), "side": 1},
+            noise=Unoise(n_min=0.0, n_max=0.0),
         )
         opponent_projected_gravity = ObsTerm(
-            func=mdp.projected_gravity, params={"asset_cfg": SceneEntityCfg("robot_0")}
+            func=mdp.projected_gravity,
+            params={"asset_cfg": SceneEntityCfg("robot_0")},
+            noise=Unoise(n_min=0.0, n_max=0.0),
         )
-        opponent_joint_pos = ObsTerm(func=mdp.joint_pos_rel, params={"asset_cfg": SceneEntityCfg("robot_0")})
+        opponent_joint_pos = ObsTerm(
+            func=mdp.joint_pos_rel,
+            params={"asset_cfg": SceneEntityCfg("robot_0")},
+            noise=Unoise(n_min=0.0, n_max=0.0),
+        )
         base_lin_vel = ObsTerm(func=mdp.base_lin_vel, params={"asset_cfg": SceneEntityCfg("robot_1")})
         base_ang_vel = ObsTerm(func=mdp.base_ang_vel, params={"asset_cfg": SceneEntityCfg("robot_1")})
         projected_gravity = ObsTerm(func=mdp.projected_gravity, params={"asset_cfg": SceneEntityCfg("robot_1")})

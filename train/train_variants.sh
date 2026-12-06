@@ -31,6 +31,8 @@ RESUME_CKPT=${RESUME_CKPT:-$TRAIN_DIR/logs/rsl_rl/badmintonlab_game/2026-11-21_0
 # rcv* variants continue from a policy that already stands and serves (v_resume) to learn receiving.
 RCV_CKPT=${RCV_CKPT:-$TRAIN_DIR/logs/rsl_rl/badmintonlab_game/2026-11-25_08-23-15_v_resume/model_16000.pt}
 ITERS_RCV=${ITERS_RCV:-5000}
+RET5_ENT1_CKPT=${RET5_ENT1_CKPT:-$TRAIN_DIR/logs/rsl_rl/badmintonlab_game/2026-11-29_15-52-22_v_ret5_ent1/model_5999.pt}
+ITERS_OPPDR=${ITERS_OPPDR:-4000}
 LIBGLU_DIR=/lizekai/xinze/envs/extra_lib  # for machines without libGLU.so.1
 LOG_DIR=$TRAIN_DIR/logs_variants
 BUSY_MIB=${BUSY_MIB:-2000}
@@ -39,7 +41,8 @@ mkdir -p "$LOG_DIR"
 
 VARIANTS=(base resume fall30 up3 up0 strict resume_fall30
           rcv rcv_ent rcv_soft rcv_soft_ent rcv_fall10 rcv_slow rcv_scratch
-          ret3 ret5 ret10 ret20 ret5_oq ret10_oq ret5_fall10 ret5_ent1 ret5_win10 ret5_appr8)
+          ret3 ret5 ret10 ret20 ret5_oq ret10_oq ret5_fall10 ret5_ent1 ret5_win10 ret5_appr8
+          ret5_ent1_noopp ret5_ent1_oppdr)
 
 # Return-reward sweep on all 16 GPUs (2026-11-29): 10 settings + a second / third seed of the main ones.
 GROUP_rsi="ret3 ret5 ret10 ret20 ret5_oq ret10_oq ret5_fall10 ret5_ent1"
@@ -64,6 +67,26 @@ ENT="agent.algorithm.entropy_coef=0.005"              # more exploration (defaul
 # Reward per real return: a non-serve hit after which the shuttle crosses the net (default 0 = off).
 ret_w()  { echo "$(both return_success.weight=$1)"; }
 RCV_SCRATCH="scratch $(rcv_w) $(soft_w) $ENT"         # rcv_scratch settings, the base of the ret* variants
+noopp() {  # remove 31-dim opponent_* obs from both players (120 -> 89 dim)
+    local p t o=""
+    for p in player_0 player_1; do
+        for t in opponent_heading_court opponent_pos_court opponent_projected_gravity opponent_joint_pos; do
+            o+=" env.observations.$p.$t=null"
+        done
+    done
+    echo "$o"
+}
+oppdr() {  # enable strong uniform noise on 31-dim opponent_* obs only (keeps 120-dim obs)
+    local p o=""
+    for p in player_0 player_1; do
+        o+=" env.observations.$p.enable_corruption=True"
+        o+=" env.observations.$p.opponent_heading_court.noise.n_min=-1.0 env.observations.$p.opponent_heading_court.noise.n_max=1.0"
+        o+=" env.observations.$p.opponent_pos_court.noise.n_min=-1.5 env.observations.$p.opponent_pos_court.noise.n_max=1.5"
+        o+=" env.observations.$p.opponent_projected_gravity.noise.n_min=-0.5 env.observations.$p.opponent_projected_gravity.noise.n_max=0.5"
+        o+=" env.observations.$p.opponent_joint_pos.noise.n_min=-1.0 env.observations.$p.opponent_joint_pos.noise.n_max=1.0"
+    done
+    echo "$o"
+}
 
 describe() {
     case $1 in
@@ -91,6 +114,8 @@ describe() {
         ret5_ent1)     echo "rcv_scratch + return reward 5, entropy back to 0.001";;
         ret5_win10)    echo "rcv_scratch + return reward 5, rally result back to 10";;
         ret5_appr8)    echo "rcv_scratch + return reward 5 + approach -8 (instead of -4)";;
+        ret5_ent1_noopp) echo "ret5_ent1 from scratch | 89-dim (no opponent obs)";;
+        ret5_ent1_oppdr) echo "resume ret5_ent1 5999 | 120-dim + strong opponent obs uniform DR";;
         *_s[0-9]*)     echo "$(describe "${1%_s*}") | seed ${1##*_s}";;
         *) return 1;;
     esac
@@ -123,6 +148,8 @@ variant_args() {  # prints: <mode> <hydra overrides...>
         ret5_ent1)     echo "scratch $(rcv_w) $(soft_w) $(ret_w 5.0)";;
         ret5_win10)    echo "scratch $(rcv_w) $ENT $(ret_w 5.0)";;
         ret5_appr8)    echo "scratch $(both interval_approach.weight=-8.0) $(both interval_approach.params.distance_sigma=1.0) $(soft_w) $ENT $(ret_w 5.0)";;
+        ret5_ent1_noopp) echo "scratch $(rcv_w) $(soft_w) $(ret_w 5.0) $(noopp)";;
+        ret5_ent1_oppdr) echo "oppdr $(rcv_w) $(soft_w) $(ret_w 5.0) $(oppdr)";;
         *_s[0-9]*)     variant_args "${1%_s*}";;  # same settings; the seed is added in launch()
         *) echo "Unknown variant: $1 (see: bash $0 list)" >&2; return 1;;
     esac
@@ -140,6 +167,9 @@ launch() {  # $1 variant, $2 gpu, rest: extra args
     elif [[ $mode == rcv ]]; then
         [[ -f $RCV_CKPT ]] || { echo "Missing RCV_CKPT: $RCV_CKPT" >&2; return 1; }
         iters=$ITERS_RCV; resume_args=(--resume --checkpoint "$RCV_CKPT")
+    elif [[ $mode == oppdr ]]; then
+        [[ -f $RET5_ENT1_CKPT ]] || { echo "Missing RET5_ENT1_CKPT: $RET5_ENT1_CKPT" >&2; return 1; }
+        iters=$ITERS_OPPDR; resume_args=(--resume --checkpoint "$RET5_ENT1_CKPT")
     else
         iters=$ITERS_SCRATCH
     fi
