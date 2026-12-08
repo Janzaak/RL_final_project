@@ -35,6 +35,8 @@ RET5_ENT1_CKPT=${RET5_ENT1_CKPT:-$TRAIN_DIR/logs/rsl_rl/badmintonlab_game/2026-1
 ITERS_OPPDR=${ITERS_OPPDR:-4000}
 NOOPP_CKPT=${NOOPP_CKPT:-$TRAIN_DIR/logs/rsl_rl/badmintonlab_game/2026-12-06_00-33-29_v_ret5_ent1_noopp/model_5999.pt}
 ITERS_NOOPP_CONT=${ITERS_NOOPP_CONT:-6000}
+COMP_CKPT=${COMP_CKPT:-$TRAIN_DIR/logs/rsl_rl/badmintonlab_game/2026-12-07_00-59-05_v_ret5_ent1_noopp_cont/model_11998.pt}
+ITERS_COMP=${ITERS_COMP:-3000}
 LIBGLU_DIR=/lizekai/xinze/envs/extra_lib  # for machines without libGLU.so.1
 LOG_DIR=$TRAIN_DIR/logs_variants
 BUSY_MIB=${BUSY_MIB:-2000}
@@ -44,7 +46,8 @@ mkdir -p "$LOG_DIR"
 VARIANTS=(base resume fall30 up3 up0 strict resume_fall30
           rcv rcv_ent rcv_soft rcv_soft_ent rcv_fall10 rcv_slow rcv_scratch
           ret3 ret5 ret10 ret20 ret5_oq ret10_oq ret5_fall10 ret5_ent1 ret5_win10 ret5_appr8
-          ret5_ent1_noopp ret5_ent1_oppdr ret5_ent1_noopp_cont ret10_ent1_noopp_cont ret5_ent2_noopp_cont)
+          ret5_ent1_noopp ret5_ent1_oppdr ret5_ent1_noopp_cont ret10_ent1_noopp_cont ret5_ent2_noopp_cont
+          comp_ret1_rally10 comp_ret2_rally15 comp_ret1_rally10_ent05)
 
 # Return-reward sweep on all 16 GPUs (2026-11-29): 10 settings + a second / third seed of the main ones.
 GROUP_rsi="ret3 ret5 ret10 ret20 ret5_oq ret10_oq ret5_fall10 ret5_ent1"
@@ -121,6 +124,9 @@ describe() {
         ret5_ent1_noopp_cont) echo "resume ret5_ent1_noopp 5999 | 89-dim (no opponent obs) +6000 iters";;
         ret10_ent1_noopp_cont) echo "resume ret5_ent1_noopp 5999 | 89-dim + return 10 +6000 iters";;
         ret5_ent2_noopp_cont) echo "resume ret5_ent1_noopp 5999 | 89-dim + entropy 0.002 +6000 iters";;
+        comp_ret1_rally10) echo "resume s42_12k 11998 | 89-dim competitive FT: return 1.0 + rally 10.0 +3000 iters";;
+        comp_ret2_rally15) echo "resume s42_12k 11998 | 89-dim competitive FT: return 2.0 + rally 15.0 +3000 iters";;
+        comp_ret1_rally10_ent05) echo "resume s42_12k 11998 | 89-dim competitive FT: return 1.0 + rally 10.0 + ent 0.0005 +3000 iters";;
         *_s[0-9]*)     echo "$(describe "${1%_s*}") | seed ${1##*_s}";;
         *) return 1;;
     esac
@@ -158,6 +164,9 @@ variant_args() {  # prints: <mode> <hydra overrides...>
         ret5_ent1_noopp_cont) echo "noopp_cont $(rcv_w) $(soft_w) $(ret_w 5.0) $(noopp)";;
         ret10_ent1_noopp_cont) echo "noopp_cont $(rcv_w) $(soft_w) $(ret_w 10.0) $(noopp)";;
         ret5_ent2_noopp_cont) echo "noopp_cont $(rcv_w) $(soft_w) $(ret_w 5.0) agent.algorithm.entropy_coef=0.002 $(noopp)";;
+        comp_ret1_rally10) echo "comp $(rcv_w) $(both rally_result.weight=10.0) $(ret_w 1.0) $(noopp)";;
+        comp_ret2_rally15) echo "comp $(rcv_w) $(both rally_result.weight=15.0) $(ret_w 2.0) $(noopp)";;
+        comp_ret1_rally10_ent05) echo "comp $(rcv_w) $(both rally_result.weight=10.0) $(ret_w 1.0) agent.algorithm.entropy_coef=0.0005 $(noopp)";;
         *_s[0-9]*)     variant_args "${1%_s*}";;  # same settings; the seed is added in launch()
         *) echo "Unknown variant: $1 (see: bash $0 list)" >&2; return 1;;
     esac
@@ -181,6 +190,9 @@ launch() {  # $1 variant, $2 gpu, rest: extra args
     elif [[ $mode == noopp_cont ]]; then
         [[ -f $NOOPP_CKPT ]] || { echo "Missing NOOPP_CKPT: $NOOPP_CKPT" >&2; return 1; }
         iters=$ITERS_NOOPP_CONT; resume_args=(--resume --checkpoint "$NOOPP_CKPT")
+    elif [[ $mode == comp ]]; then
+        [[ -f $COMP_CKPT ]] || { echo "Missing COMP_CKPT: $COMP_CKPT" >&2; return 1; }
+        iters=$ITERS_COMP; resume_args=(--resume --checkpoint "$COMP_CKPT")
     else
         iters=$ITERS_SCRATCH
     fi
