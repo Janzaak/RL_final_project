@@ -35,3 +35,6 @@ tools/*
 tools/compare_fall/*
 !tools/compare_fall/compare_fall.py
 !tools/compare_fall/eval_variants.sh
+
+Report*
+!Report.md
