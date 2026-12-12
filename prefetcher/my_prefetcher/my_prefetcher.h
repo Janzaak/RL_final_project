@@ -31,7 +31,11 @@ private:
     ENG_DELTA = 1,
     ENG_PTT = 2,
     ENG_TCT = 3,
-    ENG_COUNT = 4
+    ENG_STREAM = 4,
+    ENG_SPATIAL = 5,
+    ENG_PC_TEMPORAL = 6,
+    ENG_NEXT_LINE = 7,
+    ENG_COUNT = 8
   };
 
   // --- Platform & Algorithm Constants ---
@@ -77,6 +81,12 @@ private:
   static constexpr std::size_t RECENT_L2_SETS = 64;
   static constexpr std::size_t RECENT_L2_WAYS = 8;       // 512 entries
 
+  static constexpr std::size_t STREAM_ENTRIES = 512;
+  static constexpr std::size_t SPATIAL_ENTRIES = 512;
+  static constexpr std::size_t POLLUTION_ENTRIES = 256;
+  static constexpr uint64_t L2_SAMPLE_WINDOW = 1000;
+  static constexpr uint64_t STREAM_IDLE_CYCLES = 1000;
+
   // Priority Prefetch Buffer (PB)
   static constexpr std::size_t PB_SIZE = 32;
   static constexpr uint64_t PB_MAX_AGE_CYCLES = 120;
@@ -111,7 +121,7 @@ private:
     uint64_t block_key = 0;
     time_point issue_time{};
     uint8_t engine = static_cast<uint8_t>(ENG_NONE);
-    bool merged_useful = false;
+    bool late = false;
     uint64_t lru = 0;
   };
 
@@ -119,7 +129,6 @@ private:
     bool valid = false;
     uint64_t block_key = 0;
     time_point issue_time{};
-    uint8_t engine = static_cast<uint8_t>(ENG_NONE);
     bool used = false;
     uint64_t lru = 0;
   };
@@ -169,6 +178,31 @@ private:
     uint8_t stride_conf = 0;
     time_point last_ts{};
     uint32_t avg_interval = 16;
+    uint64_t first_ip = 0;
+    uint64_t footprint = 0;
+    int8_t first_offset = 0;
+  };
+
+  struct StreamEntry {
+    uint64_t ip = 0;
+    uint64_t last_block = 0;
+    time_point last_time{};
+    uint32_t interval = 16;
+    int8_t stride = 0;
+    uint8_t confidence = 0;
+  };
+
+  struct SpatialEntry {
+    uint64_t ip = 0;
+    int8_t offset = 0;
+    uint8_t samples = 0;
+    std::array<uint8_t, BLOCKS_PER_PAGE> count{};
+  };
+
+  struct TimedBlock {
+    uint64_t block = 0;
+    time_point time{};
+    bool valid = false;
   };
 
   struct DeltaSlot {
@@ -235,9 +269,14 @@ private:
 
   std::array<std::array<PttEntry, PTT_PC_WAYS>, PTT_PC_SETS> ptt_pc_{};
   std::array<std::array<PttEntry, PTT_PG_WAYS>, PTT_PG_SETS> ptt_pg_{};
-  std::array<std::array<TctEntry, TCT_WAYS>, TCT_SETS> tct_{};
+  std::array<std::array<TctEntry, TCT_WAYS>, 2 * TCT_SETS> tct_{};
 
+  std::array<StreamEntry, STREAM_ENTRIES> streams_{};
+  std::array<SpatialEntry, SPATIAL_ENTRIES> spatial_{};
+  std::array<TimedBlock, POLLUTION_ENTRIES> pollution_{};
+  std::array<TimedBlock, STREAM_ENTRIES> adjacent_probes_{};
   std::array<PbEntry, PB_SIZE> pb_{};
+  std::size_t pb_count_ = 0;
   time_point pb_backoff_until_{};
   bool pb_backoff_active_ = false;
 
@@ -259,16 +298,28 @@ private:
   uint64_t l1_useless_epoch_ = 0;
   uint64_t l2_useful_epoch_ = 0;
   uint64_t l2_useless_epoch_ = 0;
+  uint64_t l1_pollution_epoch_ = 0;
+  bool l1_polluted_ = false;
+  uint64_t loads_epoch_ = 0;
+  uint64_t misses_epoch_ = 0;
+  uint64_t custom_useful_epoch_ = 0;
+  uint64_t adjacent_matches_ = 0;
+  bool next_line_mode_ = false;
+  time_point last_slow_fill_ = time_point::min();
   float rt_l1_acc_ = 0.85f;
   float rt_l2_acc_ = 0.50f;
 
   std::array<uint64_t, ENG_COUNT> eng_useful_epoch_{};
   std::array<uint64_t, ENG_COUNT> eng_useless_epoch_{};
-  std::array<float, ENG_COUNT> rt_eng_acc_{1.0f, 0.85f, 0.75f, 0.75f};
+  std::array<float, ENG_COUNT> rt_eng_acc_{1.0f, 0.85f, 0.75f, 0.75f, 0.85f, 0.75f, 0.75f, 0.75f};
 
   // Cumulative stats
   std::array<uint64_t, ENG_COUNT> stat_issued_l1_{};
   std::array<uint64_t, ENG_COUNT> stat_issued_l2_{};
+  uint64_t stat_timely_ = 0;
+  uint64_t stat_late_ = 0;
+  uint64_t stat_unused_ = 0;
+  uint64_t stat_pollution_ = 0;
   uint64_t stat_filtered_l1_ = 0;
   uint64_t stat_filtered_inflight_ = 0;
   uint64_t stat_filtered_l2_ = 0;
@@ -285,13 +336,14 @@ private:
 
   // In-flight & L2 filter helpers
   InflightDemandEntry* find_inflight_demand(uint64_t block_key, time_point now);
-  void record_inflight_demand(uint64_t block_key, uint64_t ip_key, time_point now);
+  bool record_inflight_demand(uint64_t block_key, uint64_t ip_key, time_point now);
 
   InflightPfEntry* find_inflight_pf(uint64_t block_key, time_point now);
   void record_inflight_pf(uint64_t block_key, time_point now, uint8_t engine);
 
-  RecentL2PfEntry* find_recent_l2_pf(uint64_t block_key);
-  void record_recent_l2_pf(uint64_t block_key, time_point now, uint8_t engine);
+  RecentL2PfEntry* find_recent_l2_pf(uint64_t block_key, time_point now);
+  void retire_l2_sample(RecentL2PfEntry& entry);
+  void record_recent_l2_pf(uint64_t block_key, time_point now);
 
   // History & Delta Table helpers
   PcHistEntry* lookup_pcht(uint64_t ip_key, bool allocate);
@@ -310,10 +362,16 @@ private:
   const PttEntry* lookup_ptt_dir(uint64_t ip_key, uint64_t page_key, uint8_t dir) const;
 
   // TCT helpers
-  void update_tct(uint64_t prev_block, uint64_t curr_block);
-  const TctEntry* lookup_tct(uint64_t block_key) const;
+  void update_tct(uint64_t prev_block, uint64_t curr_block, uint64_t ip = 0);
+  const TctEntry* lookup_tct(uint64_t block_key, uint64_t ip = 0) const;
 
-  // Candidate generation, PB, and issuing
+  // Stream continuation, page footprint transfer, and issuing
+  void continue_stream(uint64_t block_key, uint64_t ip_key, bool ordinary_hit, time_point now);
+  SpatialEntry& spatial_entry(uint64_t ip, int8_t offset);
+  void train_spatial(const PageHistEntry& page);
+  void predict_spatial(const PageHistEntry& page, uint64_t page_key, std::vector<Candidate>& candidates);
+  bool has_queue_room(bool fill_l1) const;
+  bool allow_l2(time_point now) const;
   void generate_and_issue(uint64_t block_key, uint64_t page_key, int8_t offset, uint64_t ip_key, bool is_demand_miss, uint8_t hit_engine, time_point now);
   void submit_candidate(uint64_t pf_block_key, float conf, uint8_t engine, bool force_l2_only, time_point now);
   bool try_issue_prefetch(uint64_t pf_block_key, bool fill_l1, uint8_t engine, time_point now);
