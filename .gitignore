@@ -34,6 +34,9 @@ compile_commands.json
 work_dirs/
 baseline/
 .auto-run/
+.auto-run-p3/
+
+traces/
 
 Report.md
 
