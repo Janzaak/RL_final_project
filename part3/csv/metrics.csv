@@ -2,8 +2,8 @@ workload,prefetcher,ipc,accuracy,coverage,speedup
 shell_sort,no,0.279942,N/A,N/A,1.000000
 shell_sort,next_line,0.539967,0.065590,0.543488,1.928855
 shell_sort,ip_stride,0.318938,0.425172,0.113669,1.139301
-shell_sort,my_prefetcher,0.771190,0.792706,0.910206,2.754824
+shell_sort,my_prefetcher,0.835928,0.370310,0.950060,2.986076
 gemm,no,0.853009,N/A,N/A,1.000000
 gemm,next_line,0.855002,0.001349,0.012135,1.002336
 gemm,ip_stride,0.853009,0.000000,0.000000,1.000000
-gemm,my_prefetcher,1.314995,0.423820,0.717950,1.541596
+gemm,my_prefetcher,1.315066,0.439864,0.738961,1.541679

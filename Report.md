@@ -257,7 +257,7 @@ Across 126 memory-intensive traces (SPEC CPU2006/2017, GAP, PARSEC), Hyperion de
 
 ### Task 2: Custom Prefetcher Design, Implementation, and Evaluation
 
-All Part 3 files are under folder `part3/` (with custom prefetcher source in `prefetcher/my_prefetcher/my_prefetcher.{h,cc}`):
+All Part 3 files are under folder `part3/` (with custom prefetcher source in `prefetcher/my_prefetcher/my_prefetcher.{h,cc}`, combined size **32,013 bytes / 31.26 KiB**, well within the 64 KiB limit):
 
 | Path | Content |
 |-|-|
@@ -269,56 +269,62 @@ All Part 3 files are under folder `part3/` (with custom prefetcher source in `pr
 
 #### 1. Architecture Overview and Design Motivation
 
-Inspired by Hyperion (Task 1) and tailored to the exact microarchitectural characteristics of the course ChampSim platform, our custom L1D prefetcher (`prefetcher/my_prefetcher/my_prefetcher.{h,cc}`) is a **Physical-Address-Aware Enhanced Hyperion Hybrid Prefetcher** combining four coordinated components:
-1. **Enhanced Dual-Context Timely Delta Engine (PC + 4 KiB Physical Page)** with fast-start two-stage stride ramp-up;
-2. **Cross-Page Physical-Page Transition Table (`PTT`)** for verified physical-page transitions;
-3. **High-Confidence Temporal Miss Correlator (`TCT`)** for irregular / pointer-chasing miss chains;
-4. **Exact L1D Shadow & In-Flight Filter + Priority Prefetch Buffer (`PB`) + Real-Time Adaptive Feedback Control**.
+Following Task 1, we implement a **Pure Hyperion** L1D delta prefetcher (`prefetcher/my_prefetcher/my_prefetcher.{h,cc}`) faithful to Cui et al. (*ACM TACO 2024*), cleanly adapted to the microarchitectural characteristics of the fixed course ChampSim platform without mixing unrelated prefetching engines:
+1. **Two-Table Dual-Context History & Timely Delta Engine (`pc_ht_` / `page_ht_` + `pc_dt_` / `page_dt_`):** Independently tracks potential-miss histories and timely intra-page deltas for both load PCs and 4 KiB physical pages.
+2. **Direct Fetch-Latency Measurement & Exact L1D Mirror (`inflight_` + `l1d_lines_`):** Measures true per-line fetch latency using `intern_->current_time` and `intern_->clock_period` (preserving the earliest issue timestamp on late-prefetch MSHR merges) and filters redundant L1D-resident or in-flight candidates.
+3. **Confidence-Gated L1D/L2C Fill Placement + Real-Time L1D Accuracy Throttling:** Issues high-confidence timely deltas into L1D (`fill_this_level = true`) and medium-confidence deltas into L2C (`fill_this_level = false`), dynamically demoting L1D fills to L2C-only whenever rolling L1D accuracy drops below threshold.
+4. **FIFO Prefetch Buffer (`pb_`) + Set-Associative Recent-L2 Filter (`recent_l2_pf_`) + PQ Capacity Guard:** Buffers PQ-deferred candidates and drains them on subsequent non-prefetch hits (Flow 4) and `prefetcher_cycle_operate()`, while avoiding futile PQ-full rejections and redundant L2C-only prefetches.
 
-Four concrete platform observations directly motivate these design choices:
-1. **Physical addresses with randomized 4 KiB pages (`virtual_prefetch = false`, `vmem.randomization = 1`)**: In the course platform, L1D observes physical addresses while virtual-to-physical page frames are shuffled at initialization. Adjacent virtual pages are therefore *not* physically contiguous. Porting Hyperion's 32 KB logical pages or unconstrained cross-page deltas directly would inject random noise into delta tables and prefetch unrelated frames. We therefore restrict spatial delta learning strictly to **intra-4 KiB physical pages** ($\delta \in [-63, +63]\setminus\{0\}$) and bridge repeated page boundaries exclusively through a confidence-gated **Page Transition Table (`PTT`)**.
-2. **Tight L1D tag/fill/PQ bandwidth (`MAX_TAG = 1`, `MAX_FILL = 1`, `PQ_SIZE = 8`)**: In Part 2, 78.5% of `next_line`'s issued prefetches on `shell_sort` and 88.8% on `gemm` already hit in L1D, wasting single-issue L1D tag-check bandwidth and PQ slots. Furthermore, when L1D MSHRs are full (`16/16`), prefetches stalled in `inflight_tag_check` can block demand loads. Maintaining an **exact `64 × 12` L1D shadow table**, an **in-flight demand/prefetch filter**, and **MSHR-aware PB deferral** eliminates redundant tag checks while keeping `internal_PQ` fed via `prefetcher_cycle_operate()`.
-3. **2 MiB L2C with no prefetcher, backed directly by DRAM (no LLC)**: Every L2C miss incurs ~160–230 cycles of DRAM latency, whereas L2C has 4× the tag/fill bandwidth and 42× the capacity of L1D. Using `prefetch_line(pf_addr, false, 0)` to stage medium-confidence, far-lookahead, or throttled predictions directly into **L2C** hides DRAM latency with zero L1D pollution and zero L1D MSHR allocation. Conversely, when measured prefetch and demand latencies indicate L2C residency (`< 24` cycles), L2-only prefetches are suppressed so they do not waste L1D tag-check slots.
-4. **Zero-stride corruption, table capacity, and MSHR-merge latency pitfalls**: Ignoring consecutive accesses to the same 64 B block fixes `ip_stride`'s failure on multi-element-per-line loops (`gemm`, `shell_sort`). Expanding PC/Page tables beyond Hyperion's 4.43 KB hardware-compressed budget (256 PCs, 256/512 Pages, history depth 24) prevents PC thrashing on multi-PC scientific workloads (e.g., `603.bwaves_s`). Finally, when a demand miss merges with an in-flight prefetch in MSHR, tracking the *original* prefetch issue timestamp prevents underestimating fetch latency and breaking timeliness calibration.
+Five concrete characteristics of the fixed evaluation platform directly guided our engineering adaptations of Hyperion:
+1. **Physical addresses with randomized 4 KiB pages (`virtual_prefetch = false`, `vmem.randomization = 1`):** Because L1D observes shuffled 4 KiB physical page frames, Hyperion's 32 KiB virtual logical pages cannot be applied directly. We strictly confine delta learning and prefetch generation to intra-4 KiB physical pages ($\delta \in [-63, +63]\setminus\{0\}$). Crucially, right after crossing a 4 KiB physical page boundary, `pc_ht_` still holds timely records from the previous physical page; tracking `saw_timely_other_page` prevents the cold-page fallback path from mistaking a physical page crossing for an exceeded history window and corrupting `pc_dt_` with premature small deltas.
+2. **2 MiB L2C with no L2 prefetcher, backed directly by DRAM (no LLC):** The 2 MiB L2C holds **512** 4 KiB pages, so Hyperion's small hardware-compressed page table (`PageHT = 32`, `PageDT = 64`) or even a 256-entry table thrashes on L2-resident sweeps. Sizing `page_ht_`/`page_dt_` to **1,024 entries** (4 MiB coverage, $2\times$ L2C) and `pc_ht_`/`pc_dt_` to **512 entries** eliminates both L2-working-set page thrashing and multi-PC thrashing (e.g., `603.bwaves_s`). Keeping Hyperion's `CONF_THRESHOLD_L2C = 0.20` lets medium-confidence prefetches stage lines from DRAM into L2C (`fill_this_level = false`) without polluting L1D or allocating L1D MSHRs.
+3. **Short 64-block physical pages and larger 48 KiB 12-way L1D:** Because a 4 KiB page has only 64 blocks (versus 512 blocks in Hyperion's 32 KiB logical page), large DRAM-timely deltas experience stronger page-boundary dilution, pushing genuinely accurate deltas below `0.75–0.80`. Setting `CONF_THRESHOLD_L1D = 0.55` (guarded by `L1D_ACCURACY_THRESHOLD = 0.55`) unlocks high L1D coverage on regular/strided streams while still automatically throttling low-accuracy workloads (`654.roms_s`, `cache-3`, `cache-4`) back to L2C-only.
+4. **Tight L1D tag/fill/PQ bandwidth (`MAX_TAG = 1`, `MAX_FILL = 1`, `PQ_SIZE = 8`):** In Part 2, 78.5% of `next_line`'s prefetches on `shell_sort` and 88.8% on `gemm` hit in L1D, starving demand loads of tag-check bandwidth. Checking `l1d_lines_`, `inflight_`, `recent_l2_pf_`, and `intern_->get_pq_occupancy().back() < intern_->PQ_SIZE` before calling `prefetch_line()` virtually eliminates L1D prefetch hits and futile PQ rejections.
+5. **Same-line repeats & same-PC MSHR merges:** Ignoring consecutive identical `block_key` pushes in `HistoryEntry::push()` avoids `ip_stride`'s zero-stride failure when multiple elements share a 64 B block (`gemm`, `shell_sort`). Skipping duplicate demand misses from the *same PC* that merge into an already-pending demand MSHR (`dup_mshr_miss`) prevents MSHR-merging bursts from flooding history tables while allowing *different* PCs sharing a cache line to maintain independent `pc_ht_`/`pc_dt_` learning.
 
 #### 2. Metadata Structures
 
-All addresses are normalized consistently with `champsim::block_number{addr}`, `champsim::page_number{addr}`, and `champsim::page_offset{addr} / BLOCK_SIZE`. All timestamps and latencies use `intern_->current_time` divided by `intern_->clock_period` as the sole simulated clock source, and predictor state remains continuous across the warmup/measurement boundary.
+All block and page keys are normalized consistently with `champsim::block_number{addr}` and `champsim::page_number{addr}` (`page_of_block(block_key) = block_key / 64`). All timestamps and fetch latencies use `intern_->current_time / intern_->clock_period` as the sole simulated clock source, and all predictor state remains continuous across the warmup/measurement boundary.
 
 | Structure | Organization & Capacity | Stored Fields & Purpose |
 |-|-|-|
-| `shadow_` | Exact L1D mirror (`NUM_SET × NUM_WAY = 64 × 12`, 768 lines) | `{valid, block_key, is_prefetch, used, engine, fetch_latency}` synchronized in `prefetcher_cache_fill` (skipping bypass `way == NUM_WAY`); provides exact L1D residency filtering, per-line fetch latency for Flow 3, and real-time L1D/per-engine accuracy accounting |
-| `inflight_demand_` / `inflight_pf_` | Set-associative LRU: `16 × 4` (64) / `32 × 4` (128) | Records earliest demand-miss `(ip, demand_time)` and accepted L1D prefetch `(issue_time, engine, merged_useful)` (2,000-cycle stale expiry); prevents duplicate issues under OoO MLP and preserves full fetch latency on MSHR merges |
-| `recent_l2_pf_` | Set-associative LRU: `64 × 8` (512 entries) | Tracks accepted L2-only prefetches `(block_key, issue_time, engine, used)` for 500-cycle deduplication and real-time L2C prefetch accuracy tracking |
-| `pcht_` / `pageht_` | Set-associative LRU: `64 × 4` (256 PCs) / `64 × 4` (256 Pages) | Per-context 24-entry circular FIFO of potential-miss `(addr/offset, ts)` plus fast-start intra-page `(last_stride, stride_conf, avg_interval)` and `cross_page_streak` |
-| `pcdt_` / `pagedt_` | Set-associative LRU: `64 × 4` (256 PCs) / `128 × 4` (512 Pages) | Hyperion-style delta tables storing `total_cnt` (max 16, halving on saturation, min 4 to query) and up to 16 `(delta ∈ [-63,+63]\{0}, local_cnt)` slots |
-| `ptt_pc_` / `ptt_pg_` | Set-associative LRU: `256 × 4` (1,024) / `256 × 4` (1,024) | Records verified physical-page transitions `(PC, prev_page) -> (next_page, exit_offset, entry_offset, conf)` and `(prev_page, dir) -> (next_page, entry_offset, conf)` with 3-bit saturating confidence (`0..7`) |
-| `tct_` | Set-associative LRU: `8192 × 4` (32,768 entries) | Markov miss-correlation table `prev_block -> (next_block, conf ∈ [0..7])` trained on cross-page or irregular-jump (`\|Δ\| > 4`) demand misses |
-| `pb_` & Feedback State | 32-entry priority buffer + 10,000-cycle rolling accuracy/latency state | Buffers PQ-rejected candidates (120-cycle expiry, 3-cycle rejection backoff); maintains `rt_l1_acc_`, `rt_l2_acc_`, `rt_eng_acc_[4]`, `avg_fetch_lat_`, `avg_demand_lat_`, and `avg_pf_lat_` |
+| `pc_ht_` / `page_ht_` | Set-associative LRU (`64 × 8 = 512` PCs; `128 × 8 = 1,024` Pages), SplitMix64 indexed | Each entry holds a 32-entry circular FIFO (`HT_HISTORY_LEN = 32`) of `{block_key, timestamp}` records for potential misses (deduplicating consecutive identical blocks) |
+| `pc_dt_` / `page_dt_` | Set-associative LRU (`64 × 8 = 512` PCs; `128 × 8 = 1,024` Pages), SplitMix64 indexed | Hyperion Delta Tables storing `total_cnt` (`DT_MAX_COUNTER = 16`, halving all counters on saturation; `DT_MIN_TOTAL_CNT = 4` to query) and up to `16` `{delta ∈ [-63,+63]\{0}, count}` slots (evicting the lowest-count slot when full) |
+| `l1d_lines_` | Exact L1D mirror (`NUM_SET × NUM_WAY = 64 × 12`, 768 lines) | `{valid, block_key, is_prefetch, fill_latency}` synchronized in `prefetcher_cache_fill()` (ignoring bypass `way == NUM_WAY`); provides exact L1D residency filtering, Flow 3 fetch latency retrieval, and unused-prefetch eviction accounting |
+| `inflight_` | Hash table (`INFLIGHT_MAX_ENTRIES = 256`, `4,096`-cycle stale expiry) | Keyed by `block_key`, stores `{issue_cycle, demand_cycle, ip_key, is_demand}`; filters duplicate issues, detects same-PC MSHR merges, and preserves the *earliest* `issue_cycle` alongside `demand_cycle` on late-prefetch merges |
+| `recent_l2_pf_` | Set-associative (`64 × 4 = 256` entries, `256`-cycle TTL) | Tracks accepted L2C-only prefetches (`fill_this_level = false`) to suppress redundant L2C-only re-issues within `RECENT_L2_TTL_CYCLES` |
+| `pb_` & Accuracy State | 32-entry FIFO `std::deque` + `10,000`-cycle rolling accuracy state | Buffers PQ-deferred `{pf_block, ip_key, fill_l1d}` entries (when full, only L1D-level prefetches replace the oldest entry); tracks `pf_useful_epoch_`, `pf_useless_epoch_` (`ACCURACY_MIN_SAMPLES = 16`), and `rt_l1d_accuracy_` |
 
 #### 3. Prediction, Training, and Issuing Algorithms
 
-**Operational Flows (extending Hyperion's 4 Flows):**
-- **Flow 1 (`prefetcher_cache_operate`, `LOAD` demand miss, `cache_hit == 0`):** Checks `inflight_pf_` (marking late-but-useful MSHR merges) and `recent_l2_pf_` (crediting useful L2-only prefetches), records the earliest `(ip, now)` in `inflight_demand_`, trains `tct_` if the miss jumped across a 4 KiB page or by `|Δ| > 4` blocks from the previous irregular miss, updates `pcht_`/`pageht_`/`ptt_*`, and invokes candidate generation.
-- **Flow 2 (`prefetcher_cache_fill`):** Computes true fetch latency using `inflight_pf_->issue_time` if an L1D prefetch was already in flight (preserving full latency on MSHR merges) or `inflight_demand_->demand_time` otherwise, updates `avg_pf_lat_` / `avg_demand_lat_`, updates `shadow_[set][way]` (accounting for unused prefetch evictions), and for demand fills (`prefetch == 0`) triggers timely delta training from `pcht_` and `pageht_`.
-- **Flow 3 (`prefetcher_cache_operate`, `cache_hit && useful_prefetch`):** Credits L1D/engine usefulness in `shadow_`, retrieves stored `fetch_latency`, trains timely deltas first, then updates `pcht_`/`pageht_`/`ptt_*` (and continues `tct_` chain state if triggered by `ENG_TCT`), and generates new candidates.
-- **Flow 4 (`prefetcher_cache_operate`, non-prefetch hit) & `prefetcher_cycle_operate()`:** Skips table pollution and drains up to 1–2 highest-priority valid entries from `pb_` when `mshr_occ < 0.93` and backoff has elapsed.
+**Hyperion's Four Operational Flows (plus `prefetcher_cycle_operate()`):**
+- **Flow 1 (`prefetcher_cache_operate`, `cache_hit == 0`, `LOAD`/`PREFETCH`):** Updates `inflight_` via `record_inflight()`. If this is a duplicate demand miss from the *same PC* merging into an already-pending demand MSHR (`dup_mshr_miss`), it returns immediately to avoid history pollution. Otherwise (new miss, different PC, or late-prefetch merge updating `demand_cycle = now`), it records `(block_key, now)` in `pc_ht_` and `page_ht_` and calls `issue_prefetches()`.
+- **Flow 2 (`prefetcher_cache_fill`, `way < NUM_WAY`):** If the evicted line in `l1d_lines_[set][way]` was an untouched prefetch (`is_prefetch == true`), increments `pf_useless_epoch_`. Looks up `block_key` in `inflight_` to compute `latency = now - issue_cycle`, writes `{true, block_key, prefetch != 0, latency}` into `l1d_lines_[set][way]`, and—if this is a demand fill (`prefetch == 0`) or a late prefetch merged with a demand (`was_demand`)—immediately invokes `learn_and_update(..., demand_cycle, latency)`.
+- **Flow 3 (`prefetcher_cache_operate`, `cache_hit != 0 && useful_prefetch`):** Removes any stale `inflight_` record, increments `pf_useful_epoch_`, clears `is_prefetch` and retrieves `fill_latency` from `l1d_lines_`, trains timely deltas via `learn_and_update(..., now, latency)`, records `(block_key, now)` in `pc_ht_`/`page_ht_`, and calls `issue_prefetches()`.
+- **Flow 4 (`prefetcher_cache_operate`, subsequent non-prefetch hit) & `prefetcher_cycle_operate()`:** Leaves history/delta tables untouched and calls `drain_prefetch_buffer(now)` to issue buffered candidates from `pb_` whenever `intern_->get_pq_occupancy().back() < intern_->PQ_SIZE`.
 
-**Timely Delta Training & Multi-Engine Candidate Generation:**
-1. **Timely intra-page delta learning:** Given `(block_key, page_key, ip, demand_time, lat)`, scans `pcht_[ip]` and `pageht_[page_key]` newest-to-oldest for same-4 KiB-page entries satisfying `elapsed_cycles(h.ts, demand_time) >= lat`, collecting up to 4 distinct timely deltas (falling back to the 2 oldest same-page entries when even the oldest history is younger than `lat`, so rapid cold-page streams still learn immediately).
-2. **Dual-context merge + two-stage stride ramp-up:** Merges confident deltas from `pcdt_` and `pagedt_` (`total_cnt >= 4`), granting a `+0.10` consensus bonus when both contexts agree. When `pcht_` or `pageht_` detects a steady intra-page stride (`stride_conf >= 2`), dynamically projects lookahead steps `1..total_deg` scaled by `avg_fetch_lat_ / avg_interval` (up to 8 near steps targeting L1D when `rt_l1_acc_ >= 0.80`, and steps `9..12` staged to L2C when DRAM-bound), eliminating cold-page startup misses.
-3. **Cross-page `PTT` translation & chaining:** Any confident intra-page delta (`conf >= 0.45`) crossing `[0, 63]` queries `ptt_pc_` / `ptt_pg_` (`conf >= 2`) to translate the overflow offset onto `next_page_key` instead of issuing an invalid cross-page physical address. For page-hopping PCs (`cross_page_streak >= 2`, e.g., large strides $\ge 4$ KiB) or accesses near `exit_offset`, `ptt_pc_` also chains up to 3 pages ahead.
-4. **Walk-ahead `TCT` fallback:** On demand misses with sparse spatial coverage (`high_conf_spatial < 2`) or useful `ENG_TCT` hits, walks up to 6 Markov hops in `tct_` (`conf >= 2`), skipping blocks already in `shadow_`, `inflight_demand_`, or `inflight_pf_` so predictions stay ahead of the OoO MSHR window, emitting up to 4 targets (top 2 L1D-eligible, hops 3–4 L2C-only).
-5. **Adaptive placement, filtering, and throttling:** Candidates are sorted by confidence (tie-broken by distance) and capped at 12 per trigger. Every 10,000 cycles, rolling L1D, L2C, and per-engine accuracies adjust `conf_l1` (`0.50` when `rt_l1_acc_ >= 0.80`, `0.65` normal, `0.80` when `< 0.65`, demoted to L2C when `< 0.48`) and `conf_l2` (`0.25` normal, raised up to `0.72` when `rt_l2_acc_ < 0.12`). Using `avg_pf_lat_` alongside `avg_demand_lat_` prevents successful L2C prefetching from falsely disabling itself when demand latency drops. Candidates already in L1D, `inflight_demand_`, `inflight_pf_`, or recent `recent_l2_pf_` are dropped before calling `prefetch_line()`; when `mshr_occ >= 0.93` or PQ rejects, candidates are buffered in `pb_`.
+**Timeliness-Aware Delta Learning (`extract_timely_deltas` & `DeltaEntry::train`):**
+1. Given `(entry, block_key, req_cycle, latency)`, computes the best request time $T_c = \max(0,\, \text{req\_cycle} - \text{latency})$ and scans the circular history buffer from newest to oldest so the tightest timely deltas just before $T_c$ are prioritized.
+2. Any record on a different 4 KiB physical page is skipped; if its timestamp satisfies $\text{rec.timestamp} \le T_c$, `saw_timely_other_page` is set to `true`.
+3. For same-page records with $\text{rec.timestamp} \le T_c$ and $\delta = \text{block\_key} - \text{rec.block\_key} \in [-63,+63]\setminus\{0\}$, up to `MAX_LEARN_DELTAS = 8` distinct deltas are collected.
+4. If no same-page record reached $T_c$ **and** `!saw_timely_other_page` (meaning fetch latency genuinely exceeded the entire 32-record history span on a tight DRAM-bound loop, rather than a fresh 4 KiB page crossing), up to 4 oldest same-page deltas are used as a fallback so deep DRAM streams still learn timely lookahead.
+5. `DeltaEntry::train()` increments `total_cnt` (halving `total_cnt` and all slot counts when reaching `DT_MAX_COUNTER = 16`, removing zeroed slots), increments each learned delta's count (clamped to `total_cnt`), or allocates an empty / lowest-count slot.
+
+**Confidence-Based Issuing, Placement, and Real-Time Accuracy Control (`issue_prefetches`):**
+1. Queries `pc_dt_[ip_key]` and `page_dt_[page_key]` (requiring `total_cnt >= 4`), computes `conf = slot.count / total_cnt`, keeps deltas with `conf >= CONF_THRESHOLD_L2C (0.20)`, and deduplicates across both tables while retaining the higher confidence.
+2. Sorts candidates by descending confidence (breaking ties in favor of PC context, then smaller $|\delta|$) and processes up to `MAX_PREFETCHES_PER_TRIGGER = 12` valid intra-4 KiB-page targets.
+3. Every `ACCURACY_EPOCH_CYCLES = 10,000` cycles, updates `rt_l1d_accuracy_ = pf_useful / (pf_useful + pf_useless)` once `>= 16` L1D prefetches have completed (resetting to `1.0` after a quiet epoch with `0` L1D completions so new program phases can re-probe L1D).
+4. Each target selects `fill_l1d = (rt_l1d_accuracy_ >= 0.55) && (conf >= 0.55)`. Targets already in `l1d_lines_`, `inflight_`, or (for L2C-only) `recent_l2_pf_` are dropped. If `internal_PQ` has space, `prefetch_line(pf_addr, fill_l1d, 0)` is invoked; otherwise the entry is queued into `pb_`.
 
 #### 4. Comparison with Existing Approaches
 
 | Prefetcher | Context / Pattern Coverage | Timeliness & Fill-Level Control | Redundancy & Physical-Page Handling | Key Advantage / Trade-off |
 |-|-|-|-|-|
-| `next_line` | Fixed `+1` only | None (degree 1, always L1D) | None; blindly crosses 4 KiB physical pages | Simple sequential coverage, but massive L1D tag waste and severe degradation on non-sequential / random traces |
-| `ip_stride` | Per-PC constant stride | Static degree 3, MSHR `< 0.5` L1/L2 switch | Checks 4 KiB page boundary; broken by zero strides | Very low coverage whenever multiple elements share a 64 B line or strides vary |
-| Hyperion (Paper) | PC + 32 KB virtual page local deltas | Measured per-line latency; static `0.8`/`0.2` L1/L2 + `0.6` accuracy turn-off | 32 KB logical pages assume virtual addresses; small 16-PC table can thrash | High accuracy & strong dual-context coverage, but cross-page logic breaks under randomized physical pages and lacks irregular temporal coverage |
-| **Proposed `my_prefetcher`** | **PC + 4 KiB Page timely deltas + Two-stage stride ramp + `PTT` + `TCT`** | **Measured latency (MSHR-merge-safe), adaptive L1/L2 thresholds, `avg_pf_lat_` L2 gate, per-engine feedback** | **Exact `64×12` L1D shadow + in-flight demand/PF/L2 filter; strict 4 KiB boundary unless verified by `PTT`** | **Unifies Hyperion's dual-context precision with physical-page safety, cross-page continuation, and high-confidence irregular prefetching** |
+| `no` | None | None | None | Baseline with zero prefetch traffic and full miss penalty |
+| `next_line` | Fixed `+1` block only | None (degree 1, always L1D) | None; blindly crosses 4 KiB physical pages | Captures simple unit streams, but wastes L1D tag-check bandwidth (78–89% L1D prefetch hits) and hurts irregular/random traces |
+| `ip_stride` | Per-PC constant stride | Static degree 3; MSHR occupancy `< 0.5` L1/L2 switch | Checks 4 KiB page boundary; fails on zero strides | High accuracy when strides are clean, but collapses whenever multiple elements share a 64 B line (`gemm`, `shell_sort`) |
+| Hyperion (Paper) | PC + 32 KiB virtual logical page timely deltas | Per-line measured latency; `0.8`/`0.2` L1/L2 thresholds + `0.6` L1D accuracy turn-off | 32 KiB logical pages require virtual addresses; small `16`-PC / `64`-Page tables | Strong dual-context coverage and accuracy on virtual-address 3-level caches, but cross-page logic breaks under shuffled 4 KiB physical frames and small tables thrash on 2 MiB L2C |
+| **Proposed `my_prefetcher` (Pure Hyperion)** | **PC + 4 KiB physical page timely deltas (`512` PC / `1,024` Page tables, depth `32`)** | **MSHR-merge-safe measured latency; `0.55`/`0.20` L1/L2 thresholds + `0.55` real-time L1D accuracy throttle** | **Exact `64 × 12` L1D mirror + `inflight_` + `64 × 4` recent-L2 filter + PQ guard + `saw_timely_other_page` cross-page protection** | **Retains Pure Hyperion's simplicity (~31.3 KiB code, no hybrid bloat) while adapting cleanly to shuffled 4 KiB physical pages and the no-LLC L1D→L2C→DRAM platform** |
 
 ---
 
@@ -328,8 +334,8 @@ All addresses are normalized consistently with `champsim::block_number{addr}`, `
 - **Reused Part 2 baselines**: All 6 baseline runs (`no`, `next_line`, `ip_stride` on `shell_sort` and `gemm`) are reused directly from `part2/results/` under identical simulator revision, hardware configuration, traces, and 20M+100M window. Two new runs (`part3/results/my_prefetcher_{sort,gemm}.{txt,json}`) complete the 8-case comparison.
 - **Build & run commands**:
   ```bash
-  ./config.sh --no-compile-all-modules work_dirs/lab3/part3/config/part3_my_prefetcher.json
-  make -j $(nproc) bin/champsim_my_prefetcher
+  ./config.sh lab3_config.json
+  make -j $(nproc)
 
   ./bin/champsim_my_prefetcher --json work_dirs/lab3/part3/results/my_prefetcher_sort.json \
       --warmup-instructions 20000000 --simulation-instructions 100000000 \
@@ -338,9 +344,9 @@ All addresses are normalized consistently with `champsim::block_number{addr}`, `
       --warmup-instructions 20000000 --simulation-instructions 100000000 \
       traces/gemm.champsimtrace.xz > work_dirs/lab3/part3/results/my_prefetcher_gemm.txt
 
-  python3 lab3-auto-run.py --max-worker 8 --output-file local-result.json
+  python3 lab3-auto-run.py --max-worker 16 --build-jobs 16 --output-file work_dirs/lab3/part3/results/local-result.json
   ```
-- **Validity checks**: Both new runs finish with `ChampSim completed all CPUs`, measure $\ge 100{,}000{,}000$ ROI instructions (`100,000,000` on `shell_sort`, `100,000,004` on `gemm`), and their JSON and stdout ROI counters match identically.
+- **Validity checks**: Both new runs finish with `ChampSim completed all CPUs`, measure $\ge 100{,}000{,}000$ ROI instructions (`100,000,000` on `shell_sort`, `100,000,004` on `gemm`), and their JSON and stdout ROI counters match identically. Only `prefetcher/my_prefetcher/my_prefetcher.{h,cc}` were modified in the ChampSim source tree (`32,013` bytes total).
 
 #### 6. Evaluation Results on Required Workloads (`shell_sort` & `gemm`)
 
@@ -351,11 +357,11 @@ All addresses are normalized consistently with `champsim::block_number{addr}`, `
 | `shell_sort` | `no` | Reused (Part 2) | 100,000,001 | 357,217,053 | 0 | 0 | 2,291,703 |
 | `shell_sort` | `next_line` | Reused (Part 2) | 100,000,001 | 185,196,420 | 16,822,604 | 1,103,390 | 926,811 |
 | `shell_sort` | `ip_stride` | Reused (Part 2) | 100,000,001 | 313,540,471 | 565,994 | 240,645 | 1,876,431 |
-| `shell_sort` | **`my_prefetcher`** | **New (Part 3)** | **100,000,000** | **129,669,652** | **1,605,546** | **1,272,726** | **125,558** |
+| `shell_sort` | **`my_prefetcher`** | **New (Part 3)** | **100,000,000** | **119,627,576** | **3,534,924** | **1,309,018** | **68,808** |
 | `gemm` | `no` | Reused (Part 2) | 100,000,004 | 117,232,040 | 0 | 0 | 271,881 |
 | `gemm` | `next_line` | Reused (Part 2) | 100,000,004 | 116,958,769 | 2,464,329 | 3,325 | 270,676 |
 | `gemm` | `ip_stride` | Reused (Part 2) | 100,000,004 | 117,232,040 | 1 | 0 | 271,881 |
-| `gemm` | **`my_prefetcher`** | **New (Part 3)** | **100,000,004** | **76,045,900** | **461,550** | **195,614** | **76,848** |
+| `gemm` | **`my_prefetcher`** | **New (Part 3)** | **100,000,004** | **76,041,806** | **457,310** | **201,154** | **71,058** |
 
 **Calculated Metrics (`part3/csv/metrics.csv`, Speedup relative to `no`):**
 
@@ -364,57 +370,60 @@ All addresses are normalized consistently with `champsim::block_number{addr}`, `
 | `shell_sort` | `no` | 0.2799 | N/A | N/A | 1.0000 | 0.5184 |
 | `shell_sort` | `next_line` | 0.5400 | 6.56% | 54.35% | 1.9289 | 1.0000 |
 | `shell_sort` | `ip_stride` | 0.3189 | 42.52% | 11.37% | 1.1393 | 0.5907 |
-| `shell_sort` | **`my_prefetcher`** | **0.7712** | **79.27%** | **91.02%** | **2.7548** | **1.4282** |
+| `shell_sort` | **`my_prefetcher`** | **0.8359** | **37.03%** | **95.01%** | **2.9861** | **1.5481** |
 | `gemm` | `no` | 0.8530 | N/A | N/A | 1.0000 | 0.9977 |
 | `gemm` | `next_line` | 0.8550 | 0.13% | 1.21% | 1.0023 | 1.0000 |
 | `gemm` | `ip_stride` | 0.8530 | 0.00% (0/1) | 0.00% | 1.0000 | 0.9977 |
-| `gemm` | **`my_prefetcher`** | **1.3150** | **42.38%** | **71.80%** | **1.5416** | **1.5380** |
+| `gemm` | **`my_prefetcher`** | **1.3151** | **43.99%** | **73.90%** | **1.5417** | **1.5381** |
 
-**Supporting Cache & Internal Prefetcher Statistics (`my_prefetcher`):**
+**Supporting Cache Statistics (`my_prefetcher`):**
 
-| Workload | L1D LOAD Miss | L1D PF Access (L1D Hits) | L1D PF Useless | L2C LOAD Access (Hits / Misses) | L1D Avg. Miss Lat. | Internal Filter Drops (L1D / Inflight / L2) |
+| Workload | L1D LOAD Miss | L1D PF Access (L1D Hits) | L1D PF Useless | L1D-Fill Precision (`useful / (useful+useless)`) | L2C LOAD Access (Hits / Misses) | L1D Avg. Miss Lat. |
 |-|-:|-:|-:|-:|-:|-:|
-| `shell_sort` | 125,558 | 1,605,554 (**9**) | 200,226 | 78,784 (3,812 / 74,972) | 222.2 cyc | 4,185,223 / 777,054 / 34,171 |
-| `gemm` | 76,848 | 461,551 (64,761) | **18** | 76,265 (56,225 / 20,040) | **55.15 cyc** | 421,454 / 778,157 / 93,502 |
+| `shell_sort` | 68,808 | 3,534,931 (**70**) | 250,463 | **83.94%** | 42,492 (10,423 / 32,069) | 201.9 cyc |
+| `gemm` | 71,058 | 457,310 (55,726) | **34** | **99.98%** | 70,725 (50,618 / 20,107) | **58.69 cyc** |
 
 #### 7. Local 16-Trace Performance Evaluation (`lab3-auto-run.py`)
 
-Running the official local evaluation script (`20M warmup + 100M simulation`, 16 equally weighted traces, baseline `next_line`) yields an overall score of **`124.012251`** (equal-weight geometric mean IPC ratio **`1.240123×`** relative to `next_line`), comfortably exceeding the `>= 100` absolute-performance threshold with **zero regressions across all 16 traces** (`part3/results/local-result.json`):
+Running the official local evaluation script (`20M warmup + 100M simulation`, 16 equally weighted traces, baseline `next_line`) yields an overall score of **`124.878046`** (equal-weight geometric mean IPC ratio **`1.248780×`** relative to `next_line`), comfortably exceeding the `>= 100` absolute-performance threshold with **zero regressions across all 16 traces** (`part3/results/local-result.json`):
 
 | Trace | `next_line` IPC | `my_prefetcher` IPC | IPC Ratio (`custom / next_line`) |
 |-|-:|-:|-:|
-| `shell_sort.champsimtrace.xz` | 0.539967 | 0.771190 | **1.4282×** |
-| `gemm.champsimtrace.xz` | 0.855002 | 1.314995 | **1.5380×** |
-| `cache-1.champsimtrace.xz` | 1.207456 | 1.499689 | **1.2420×** |
-| `cache-2.champsimtrace.xz` | 0.852244 | 1.232076 | **1.4457×** |
-| `cache-3.champsimtrace.xz` | 0.250003 | 0.597945 | **2.3917×** |
-| `cache-4.champsimtrace.xz` | 0.284096 | 0.289743 | **1.0199×** |
+| `shell_sort.champsimtrace.xz` | 0.539967 | 0.835928 | **1.5481×** |
+| `gemm.champsimtrace.xz` | 0.855002 | 1.315066 | **1.5381×** |
+| `cache-1.champsimtrace.xz` | 1.207456 | 1.525690 | **1.2636×** |
+| `cache-2.champsimtrace.xz` | 0.852244 | 1.250117 | **1.4669×** |
+| `cache-3.champsimtrace.xz` | 0.250003 | 0.555595 | **2.2223×** |
+| `cache-4.champsimtrace.xz` | 0.284096 | 0.293670 | **1.0337×** |
 | `cache-5.champsimtrace.xz` | 1.002411 | 1.054056 | **1.0515×** |
-| `cache-6.champsimtrace.xz` | 1.029560 | 1.288670 | **1.2517×** |
-| `cache-7.champsimtrace.xz` | 1.101668 | 1.509409 | **1.3701×** |
-| `cache-8.champsimtrace.xz` | 0.986343 | 0.999858 | **1.0137×** |
-| `cache-9.champsimtrace.xz` | 0.962969 | 0.999052 | **1.0375×** |
-| `cache-10.champsimtrace.xz` | 1.442330 | 1.702807 | **1.1806×** |
+| `cache-6.champsimtrace.xz` | 1.029560 | 1.327698 | **1.2896×** |
+| `cache-7.champsimtrace.xz` | 1.101668 | 1.538824 | **1.3968×** |
+| `cache-8.champsimtrace.xz` | 0.986343 | 0.995469 | **1.0093×** |
+| `cache-9.champsimtrace.xz` | 0.962969 | 0.993964 | **1.0322×** |
+| `cache-10.champsimtrace.xz` | 1.442330 | 1.741372 | **1.2073×** |
 | `cache-11-1.champsimtrace.xz` | 1.137654 | 1.462869 | **1.2859×** |
-| `cache-11-2.champsimtrace.xz` | 0.169099 | 0.187281 | **1.1075×** |
-| `603.bwaves_s-1080B.champsimtrace.xz` | 1.188807 | 1.195251 | **1.0054×** |
-| `654.roms_s-1021B.champsimtrace.xz` | 0.892804 | 0.905785 | **1.0145×** |
-| **Geometric Mean (16 traces)** | — | — | **1.2401× (Score: 124.012251)** |
-
-*(Additional small-scale generalization checks on unseen traces outside the 16-trace local suite—`403.gcc-48B`, `657.xz_s-56B`, and `spfa`—also yielded consistent speedups over `next_line` of +1.5%, +4.9%, and +3.3%, respectively.)*
+| `cache-11-2.champsimtrace.xz` | 0.169099 | 0.187264 | **1.1074×** |
+| `603.bwaves_s-1080B.champsimtrace.xz` | 1.188807 | 1.195212 | **1.0054×** |
+| `654.roms_s-1021B.champsimtrace.xz` | 0.892804 | 0.903094 | **1.0115×** |
+| **Geometric Mean (16 traces)** | — | — | **1.2488× (Score: 124.878046)** |
 
 #### 8. Discussion and Analysis
 
 **Why `my_prefetcher` achieves large gains across diverse workloads:**
-- **`shell_sort` (+175.5% vs. `no`, +42.8% vs. `next_line`):** `shell_sort` streams with varying gap sizes across passes. `next_line` only prefetches `+1` (leaving 926K demand misses and wasting 13.2M L1D hits on `MAX_TAG = 1`), while `ip_stride` breaks on zero strides. `my_prefetcher` learns both unit and multi-block timely intra-page deltas (`delta` engine issued 1.49M L1D + 142K L2C prefetches) and eliminates 4.96M redundant candidates via its exact L1D shadow and in-flight filters—resulting in only **9** L1D prefetch hits out of 1.61M issued requests. Demand misses drop by **94.5%** (`2.29M → 125.6K`), Coverage reaches **91.02%**, and Accuracy rises **12×** over `next_line` (`6.56% → 79.27%`).
-- **`gemm` (+54.2% vs. `no`, +53.8% vs. `next_line`):** In Part 2, `gemm` appeared insensitive to prefetching because neither `next_line` (wrong stride) nor `ip_stride` (corrupted by same-line zero strides) could capture its non-unit strided matrix accesses, leaving 271,881 L1D misses that all hit DRAM (~169 cycles each). By ignoring same-line repeats and learning multi-block intra-page deltas with two-stage L1D/L2C lookahead, `my_prefetcher` cuts L1D demand misses by **71.7%** (`271,881 → 76,848`) and slashes L2C DRAM misses by **92.6%** (`271,879 → 20,040`), with 56,225 of the remaining 76,265 L2C loads hitting in L2C thanks to L2-only staging. Consequently, average L1D miss latency plunges from **169.1 to 55.15 cycles** and IPC jumps from `0.853` to `1.315`. Note that `gemm`'s reported L1D Accuracy (`42.38%`) understates actual usefulness because 192K of the 461K issued requests were intentional L2C-only fills (`fill_this_level = false`), which do not increment L1D's `USEFUL` counter; among L1D-filled prefetches, only **18** lines were evicted unused (`>99.99%` precision).
-- **Spatial/strided, irregular, and adversarial `cache-*` + SPEC traces:** Strided/streaming workloads (`cache-1`, `cache-2`, `cache-6`, `cache-7`, `cache-10`, `cache-11-1`) gain **+18% to +45%** from deeper timely lookahead and duplicate filtering. On the irregular, pointer/graph-like workload `cache-3`, the walk-ahead `TCT` engine unlocks a **2.39×** speedup over `next_line`. On the non-repeating high-MPKI workload `cache-11-2` where `next_line` suffers 249,911 useless prefetches, confidence gating suppresses harmful prefetching and delivers **+10.8%**. On L2-resident L1D-thrashing `cache-4`, real-time accuracy throttling and the `avg_pf_lat_` L2 gate prevent pollution and yield **+2.0%**. On the two shared SPEC benchmarks (`603.bwaves_s`, `654.roms_s`), `my_prefetcher` cleanly outperforms `next_line` (`1.005×` and `1.015×`) with minimal wasted traffic.
+- **`shell_sort` (+198.6% vs. `no`, +54.8% vs. `next_line`):** `shell_sort` streams through arrays with decreasing gap sizes across passes. `next_line` only fetches `+1` (leaving 926.8K L1D demand misses and wasting 13.2M L1D prefetch hits on `MAX_TAG = 1`), while `ip_stride` breaks on same-line zero strides. Pure Hyperion learns both unit and multi-block timely intra-page deltas from PC and Page histories, cuts L1D demand misses by **97.0%** (`2,291,703 → 68,808`), cuts L2C demand misses by **97.6%** (`1,351,510 → 32,069`), and achieves **95.01% L1D coverage**. Exact L1D mirror filtering reduces L1D prefetch hits to just **70** out of 3.53M issued requests (0.002%). Note that the reported L1D Accuracy (`37.03%`) includes ~1.98M intentional L2C-only fills (`fill_this_level = false`, `0.20 <= conf < 0.55`) that count toward L1D `ISSUED` without incrementing L1D `USEFUL`; among prefetches actually filled into L1D, precision is **83.94%** (`1,309,018` useful vs. `250,463` useless).
+- **`gemm` (+54.2% vs. `no`, +53.8% vs. `next_line`):** In Part 2, `gemm` appeared insensitive to prefetching because neither `next_line` (wrong stride) nor `ip_stride` (corrupted by zero strides) could track its strided matrix accesses, leaving 271,881 L1D misses that all hit DRAM (~169 cycles each). By ignoring consecutive same-block repeats and learning timely multi-block intra-page deltas with `saw_timely_other_page` protection across 4 KiB page crossings, `my_prefetcher` cuts L1D demand misses by **73.9%** (`271,881 → 71,058`) and slashes L2C demand misses by **92.6%** (`272,145 → 20,107`), with 50,618 of the remaining 70,725 L2C loads hitting in L2C thanks to L2C-only staging. Average L1D miss latency drops from **169.1 to 58.69 cycles** and IPC jumps from `0.8530` to `1.3151`. Among L1D-filled prefetches, only **34** lines were evicted unused (**99.98% L1D-fill precision**), while the ~256K L2C-only fills account for the difference between L1D-fill precision and raw `useful / issued` (`43.99%`).
+- **Strided, L2-working-set, adversarial, and SPEC workloads (`cache-*`, `bwaves`, `roms`):**
+  - Regular/multi-stride workloads (`cache-1`, `cache-2`, `cache-6`, `cache-7`, `cache-10`, `cache-11-1`) gain **+20.7% to +46.7%** over `next_line` with L1D accuracies up to **83–87%**, driven by deep timely lookahead, exact duplicate filtering, and uncorrupted `pc_dt_` across 4 KiB physical page crossings.
+  - On `cache-3` (**2.222×** vs. `next_line`), real-time L1D accuracy throttling demotes prefetches into L2C while the expanded 1,024-entry `page_ht_`/`page_dt_` and `saw_timely_other_page` guard accurately stage lines from DRAM into the 2 MiB L2C without thrashing L1D.
+  - On non-repeating high-MPKI `cache-11-2` (**1.107×**), Hyperion's confidence gating (`total_cnt >= 4`, `conf >= 0.20`) issues **0** harmful prefetches, completely avoiding `next_line`'s 249,911 useless DRAM fetches.
+  - On L2-resident, L1D-thrashing `cache-4` (**1.034×**) and `654.roms_s` (**1.012×**), real-time accuracy throttling prevents L1D cache pollution, while `603.bwaves_s` achieves **62.5% L1D coverage** (`1.005×`) with minimal traffic (`1,302` issued).
 
 **Access patterns that remain difficult to predict:**
-- **One-time random or huge-stride ($\ge 4$ KiB) cross-page accesses under randomized physical frames (`cache-11-2`, first-pass pointer chasing):** Without virtual addresses, a first-time cross-page jump produces an unpredictable physical frame address that neither intra-page deltas nor `PTT`/`TCT` can anticipate until the transition repeats.
-- **L1D-capacity/conflict-thrashing L2-resident loops (`cache-4`):** When the active working set exceeds 48 KiB L1D (but fits in 2 MiB L2C) with short reuse distance, aggressively prefetching into L1D risks evicting live lines before use; real-time throttling correctly avoids regression, leaving only modest headroom.
-- **Core-bound / low-MPKI phases (`603.bwaves_s`, `654.roms_s`, `cache-8`, `cache-9`):** When L1D hit rates already exceed 99% or the ROB/branch predictor is the bottleneck, even high-accuracy prefetching yields small IPC deltas.
+- **One-time random or huge-stride ($\ge 4$ KiB) cross-page accesses under randomized physical frames (`cache-11-2`, first-pass pointer chasing):** Under `virtual_prefetch = false` and shuffled physical frames, cross-page jumps have no predictable physical address relationship, so a pure intra-page delta prefetcher cannot anticipate the first access to a new physical page or non-repeating random addresses.
+- **L1D-capacity-thrashing, L2-resident loops (`cache-4`):** When the active working set exceeds 48 KiB L1D (fitting inside 2 MiB L2C) with tight reuse distance, filling lines into L1D risks evicting live data before reuse, while L2C-only prefetches mostly hit L2C; real-time throttling avoids regression but leaves limited speedup headroom.
+- **Core-bound or ultra-low-MPKI workloads (`603.bwaves_s`, `654.roms_s`, `cache-8`, `cache-9`, `cache-5`):** When L1D hit rates already exceed 99% or frontend/ROB stalls dominate, even near-complete L1D miss coverage (`97.5%–98.4%` on `cache-8`/`cache-9`) translates into only small IPC improvements.
 
 **Potential limitations and future improvements:**
-- **Storage overhead of `TCT`/`PTT`:** To maximize coverage in ChampSim, `tct_` uses 32K entries (~768 KB in host simulation memory), which exceeds a realistic L1D hardware budget. A hardware implementation could compress tags, store irregular metadata in a reserved slice of L2C/LLC (as in Triage/MISB), or restrict `TCT` to high-MPKI PCs.
-- **Per-PC timeliness tuning & virtual-address coordination:** Currently, stride ramp-up uses a shared `avg_fetch_lat_` EWMA; maintaining per-PC latency/merge-rate feedback could tailor lookahead depth independently for L2-hitting vs. DRAM-missing streams. Finally, if future platforms enable virtual-address L1D prefetching (`virtual_prefetch = true`), combining `PTT` with direct virtual-page continuation (16–32 KB logical pages) would remove cold-start misses on first-pass page crossings as well.
+- **4 KiB physical-page boundary cold starts:** Restricting deltas to a single 4 KiB physical page prevents cross-page prefetching at the tail of each page (`offsets 56..63`). On platforms supporting virtual-address L1D prefetching (`virtual_prefetch = true`), adopting Hyperion's 16–32 KiB logical pages would eliminate page-boundary restarts cleanly.
+- **L2C-only bandwidth efficiency on L2-resident workloads:** On `cache-4`, many L2C-only prefetches (`0.20 <= conf < 0.55`) already hit in L2C while consuming L1D's single tag-check port. Adding a lightweight L2C hit/miss latency feedback gate (suppressing L2C-only prefetches when measured miss latency indicates L2C residency) could further cut unnecessary L1D tag checks without hurting DRAM-bound coverage.
+- **Hardware storage budget:** Expanding `pc_ht_`/`pc_dt_` (512 entries) and `page_ht_`/`page_dt_` (1,024 entries) with 32-entry histories maximizes ChampSim coverage on a 2 MiB L2C, but exceeds Hyperion's original 4.43 KiB hardware budget. A realistic silicon design could combine Hyperion's compressed `aDiGHB` / `U.DT` layouts with shorter per-entry histories and tag hashing to retain most of this gain within a few kilobytes of SRAM.

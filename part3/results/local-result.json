@@ -1,6 +1,6 @@
 {
-  "score": 124.012251,
-  "geomean_speedup": 1.2401225060540142,
+  "score": 124.878046,
+  "geomean_speedup": 1.2487804648853926,
   "score_formula": "100 * geometric_mean(candidate_ipc / next_line_ipc)",
   "baseline": "next_line",
   "candidate": "my_prefetcher",
@@ -51,37 +51,37 @@
       "name": "DRAM"
     }
   },
-  "binary": "/ChampSim/bin/auto-run-p3-candidate-my_prefetcher-run-90e1zidj",
+  "binary": "/ChampSim/bin/auto-run-p3-candidate-my_prefetcher-run-0aimxenk",
   "results": [
     {
       "trace": "shell_sort.champsimtrace.xz",
       "baseline_ipc": 0.5399672466670792,
-      "candidate_ipc": 0.7711904709977937,
-      "speedup": 1.428217129386881,
+      "candidate_ipc": 0.8359276626987744,
+      "speedup": 1.5481080896267247,
       "baseline_instructions": 100000001,
       "baseline_cycles": 185196420,
       "candidate_instructions": 100000000,
-      "candidate_cycles": 129669652
+      "candidate_cycles": 119627576
     },
     {
       "trace": "gemm.champsimtrace.xz",
       "baseline_ipc": 0.8550021931232877,
-      "candidate_ipc": 1.3149953383417121,
-      "speedup": 1.5380022986117596,
+      "candidate_ipc": 1.3150661361199127,
+      "speedup": 1.5380851028183102,
       "baseline_instructions": 100000004,
       "baseline_cycles": 116958769,
       "candidate_instructions": 100000004,
-      "candidate_cycles": 76045900
+      "candidate_cycles": 76041806
     },
     {
       "trace": "cache-10.champsimtrace.xz",
       "baseline_ipc": 1.4423299599400077,
-      "candidate_ipc": 1.7028073264032255,
-      "speedup": 1.1805948525634538,
+      "candidate_ipc": 1.741371526114103,
+      "speedup": 1.2073322849000057,
       "baseline_instructions": 100000003,
       "baseline_cycles": 69332265,
       "candidate_instructions": 100000003,
-      "candidate_cycles": 58726552
+      "candidate_cycles": 57426001
     },
     {
       "trace": "cache-11-1.champsimtrace.xz",
@@ -96,122 +96,122 @@
     {
       "trace": "cache-11-2.champsimtrace.xz",
       "baseline_ipc": 0.16909947995620972,
-      "candidate_ipc": 0.18728115728786862,
-      "speedup": 1.1075205987408552,
+      "candidate_ipc": 0.18726382099868005,
+      "speedup": 1.1074180774960054,
       "baseline_instructions": 100000003,
       "baseline_cycles": 591367892,
       "candidate_instructions": 100000001,
-      "candidate_cycles": 533956552
+      "candidate_cycles": 534005984
     },
     {
       "trace": "cache-1.champsimtrace.xz",
       "baseline_ipc": 1.207455836940527,
-      "candidate_ipc": 1.4996894443098723,
-      "speedup": 1.2420242616159047,
+      "candidate_ipc": 1.5256899410209463,
+      "speedup": 1.2635575516258768,
       "baseline_instructions": 100000000,
       "baseline_cycles": 82818764,
       "candidate_instructions": 100000000,
-      "candidate_cycles": 66680472
+      "candidate_cycles": 65544117
     },
     {
       "trace": "cache-2.champsimtrace.xz",
       "baseline_ipc": 0.852243784880101,
-      "candidate_ipc": 1.2320762779409333,
-      "speedup": 1.4456852602501167,
+      "candidate_ipc": 1.2501167140217129,
+      "speedup": 1.4668534241028077,
       "baseline_instructions": 100000000,
       "baseline_cycles": 117337318,
       "candidate_instructions": 100000000,
-      "candidate_cycles": 81163806
+      "candidate_cycles": 79992531
     },
     {
       "trace": "cache-3.champsimtrace.xz",
       "baseline_ipc": 0.2500033369194728,
-      "candidate_ipc": 0.5979452127817553,
-      "speedup": 2.391748926832749,
+      "candidate_ipc": 0.555594858334262,
+      "speedup": 2.222349770128155,
       "baseline_instructions": 100000002,
       "baseline_cycles": 399994669,
       "candidate_instructions": 100000004,
-      "candidate_cycles": 167239409
+      "candidate_cycles": 179987274
     },
     {
       "trace": "cache-4.champsimtrace.xz",
       "baseline_ipc": 0.2840960361526521,
-      "candidate_ipc": 0.2897427802988506,
-      "speedup": 1.019876180684071,
+      "candidate_ipc": 0.293670475375935,
+      "speedup": 1.0337014178477952,
       "baseline_instructions": 100000001,
       "baseline_cycles": 351993651,
       "candidate_instructions": 100000001,
-      "candidate_cycles": 345133711
+      "candidate_cycles": 340517721
     },
     {
       "trace": "cache-5.champsimtrace.xz",
       "baseline_ipc": 1.0024113405278665,
-      "candidate_ipc": 1.0540556952472102,
-      "speedup": 1.0515201221607768,
+      "candidate_ipc": 1.0540556508058772,
+      "speedup": 1.0515200778263492,
       "baseline_instructions": 100000002,
       "baseline_cycles": 99759448,
       "candidate_instructions": 100000003,
-      "candidate_cycles": 94871650
+      "candidate_cycles": 94871654
     },
     {
       "trace": "cache-6.champsimtrace.xz",
       "baseline_ipc": 1.0295596028000313,
-      "candidate_ipc": 1.2886697503158593,
-      "speedup": 1.2516708569480985,
+      "candidate_ipc": 1.3276981927451863,
+      "speedup": 1.2895787569115236,
       "baseline_instructions": 100000002,
       "baseline_cycles": 97128910,
-      "candidate_instructions": 100000002,
-      "candidate_cycles": 77599402
+      "candidate_instructions": 100000000,
+      "candidate_cycles": 75318322
     },
     {
       "trace": "cache-7.champsimtrace.xz",
       "baseline_ipc": 1.1016676140640735,
-      "candidate_ipc": 1.5094085432552027,
-      "speedup": 1.370112476745109,
+      "candidate_ipc": 1.5388235088096336,
+      "speedup": 1.3968128763746475,
       "baseline_instructions": 100000002,
       "baseline_cycles": 90771482,
-      "candidate_instructions": 100000002,
-      "candidate_cycles": 66251117
+      "candidate_instructions": 100000001,
+      "candidate_cycles": 64984711
     },
     {
       "trace": "cache-8.champsimtrace.xz",
       "baseline_ipc": 0.986343122982614,
-      "candidate_ipc": 0.9998578502122784,
-      "speedup": 1.013701851733702,
+      "candidate_ipc": 0.9954692809335304,
+      "speedup": 1.009252518457593,
       "baseline_instructions": 100000002,
       "baseline_cycles": 101384599,
       "candidate_instructions": 100000002,
-      "candidate_cycles": 100014219
+      "candidate_cycles": 100455136
     },
     {
       "trace": "cache-9.champsimtrace.xz",
       "baseline_ipc": 0.9629686551776803,
-      "candidate_ipc": 0.9990523389134003,
-      "speedup": 1.0374712962272505,
+      "candidate_ipc": 0.9939643305165179,
+      "speedup": 1.0321876264322627,
       "baseline_instructions": 100000000,
       "baseline_cycles": 103845540,
       "candidate_instructions": 100000000,
-      "candidate_cycles": 100094856
+      "candidate_cycles": 100607232
     },
     {
       "trace": "603.bwaves_s-1080B.champsimtrace.xz",
       "baseline_ipc": 1.1888065660163598,
-      "candidate_ipc": 1.195251473915376,
-      "speedup": 1.005421325961054,
+      "candidate_ipc": 1.1952119165686632,
+      "speedup": 1.0053880511223685,
       "baseline_instructions": 100000001,
       "baseline_cycles": 84117975,
       "candidate_instructions": 100000001,
-      "candidate_cycles": 83664403
+      "candidate_cycles": 83667172
     },
     {
       "trace": "654.roms_s-1021B.champsimtrace.xz",
       "baseline_ipc": 0.8928040768148272,
-      "candidate_ipc": 0.9057849374800541,
-      "speedup": 1.0145394280809485,
+      "candidate_ipc": 0.9030943986475258,
+      "speedup": 1.0115258454793468,
       "baseline_instructions": 100000000,
       "baseline_cycles": 112006657,
       "candidate_instructions": 100000004,
-      "candidate_cycles": 110401487
+      "candidate_cycles": 110730400
     }
   ]
 }
