@@ -1,0 +1,6 @@
+make: Entering directory '/ChampSim/part4-starter/work/b8'
+mkdir -p bin
+g++ -std=c++17 -O2 -fno-tree-vectorize -fno-tree-slp-vectorize -fno-unroll-loops -fno-pie -no-pie -Wall -Wextra -Werror driver.cc reference.cc student.cc -o bin/telemetry_student
+./bin/telemetry_student --check
+{"checks":37,"passed":true}
+make: Leaving directory '/ChampSim/part4-starter/work/b8'

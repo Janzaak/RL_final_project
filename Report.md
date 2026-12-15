@@ -427,3 +427,131 @@ Running the official local evaluation script (`20M warmup + 100M simulation`, 16
 - **4 KiB physical-page boundary cold starts:** Restricting deltas to a single 4 KiB physical page prevents cross-page prefetching at the tail of each page (`offsets 56..63`). On platforms supporting virtual-address L1D prefetching (`virtual_prefetch = true`), adopting Hyperion's 16–32 KiB logical pages would eliminate page-boundary restarts cleanly.
 - **L2C-only bandwidth efficiency on L2-resident workloads:** On `cache-4`, many L2C-only prefetches (`0.20 <= conf < 0.55`) already hit in L2C while consuming L1D's single tag-check port. Adding a lightweight L2C hit/miss latency feedback gate (suppressing L2C-only prefetches when measured miss latency indicates L2C residency) could further cut unnecessary L1D tag checks without hurting DRAM-bound coverage.
 - **Hardware storage budget:** Expanding `pc_ht_`/`pc_dt_` (512 entries) and `page_ht_`/`page_dt_` (1,024 entries) with 32-entry histories maximizes ChampSim coverage on a 2 MiB L2C, but exceeds Hyperion's original 4.43 KiB hardware budget. A realistic silicon design could combine Hyperion's compressed `aDiGHB` / `U.DT` layouts with shorter per-entry histories and tag hashing to retain most of this gain within a few kilobytes of SRAM.
+
+## Part 4
+
+### Cache-Aware Optimization of a Telemetry Analysis Program
+
+The final [student.cc](part4/student.cc) completed the task in **29,483,450 cycles**, compared with **242,622,148 cycles** for the reference. This gives an **8.2291×** complete-task speedup.
+
+#### 1. Optimization design
+
+**Baseline (`reference`).** The official input uses 512 time samples, 64 devices, 16 channels, seed 123 and the `stress` pattern. The array layout is `[time][device][channel]`. Advancing time in the innermost loop produces a 4,096-byte stride. Successive rows compete for the same 12-way L1D set, and a line's other 15 channels remain unused until later passes. Each intermediate array alone occupies the entire 2 MiB L2.
+
+**Version 1 — blocked pipeline (`b8`, `b16`, `b64`).** Process B devices together, advance in time and expand the 16 independent channel calculations to consume consecutive data. The first three stages use four-row circular buffers. The last stage writes directly into the filtered output, then `summarize()` reads the output. Only B changes in the controlled sweep. B = 8 tests a small block, B = 16 matches one report group and B = 64 spans the fleet.
+
+**Version 2 — fused reporting (`compact`).** Keep the 16-device block from `b16` so each block produces one group report. Use ordinary channel loops and accumulate risk while writing each filtered reading. This removes a separate scan of 1.95 MiB of output. The comparison with `b16` measures the combined effect of the loop and reporting changes.
+
+#### 2. Correctness
+
+Both versions call `condition()` with the prescribed four samples, signed 64-bit accumulation, truncation toward zero and per-stage clamping. Stages start at times 3, 6, 9 and 12. A write to slot `t % 4` replaces time `t − 4`, already outside the four-point window. Each block handles only the remaining valid devices. The final version sums the absolute values of all 16 channels, applies the strict alert threshold using the global device index and stores each group's total, alert count and peak.
+
+All four optimized runs passed the 37 course checks. The driver verified the complete filtered array and every report field on each official run. The common checksum was `14002531831078925779`. See [final check](part4/results/final.check.log) and the three `b*.check.log` files in [results](part4/results/).
+
+#### 3. Configuration and reproduction
+
+ChampSim revision `20d44ed8c8fe0252b1ebafecd2d98d4c917ae403`, g++ 11.4.0 and Pin 4.3 build 99850 were used with the supplied [Makefile](part4/Makefile) and [fixed configuration](part4/part4_config.json). The machine has one 4 GHz core, 32 KiB L1I, 48 KiB 12-way L1D with `next_line`, 2 MiB 16-way L2, 64-byte lines and no LLC. All computation, temporary storage and report construction remain inside the measured call.
+
+Run the following in a clean copy of [part4](part4/) containing the submitted sources, without the existing results or traces. The original working directory was `/ChampSim/part4-starter`. The first block builds the tools and both submitted programs.
+
+```bash
+export CHAMPSIM_ROOT=/ChampSim
+export PIN_ROOT=/pin-external-4.3-99850-gce5652921-gcc-linux
+export PART4_ROOT="$PWD"
+make -C tracer PIN_ROOT="$PIN_ROOT"
+cd "$CHAMPSIM_ROOT"
+./config.sh --no-compile-all-modules "$PART4_ROOT/part4_config.json"
+make -j8
+cd "$PART4_ROOT"
+make -j2
+make check
+mkdir -p traces results
+```
+
+The following commands reconstruct Version 1 from the submitted `student.cc` using its unchanged ring and stage code. Each build has a separate directory. Version 2 uses the submitted source unchanged.
+
+```bash
+for v in b8 b16 b64 compact; do
+  d=work/$v
+  mkdir -p "$d"
+  cp Makefile driver.cc reference.cc telemetry.h student.cc "$d/"
+  if [ "$v" != compact ]; then
+    {
+      sed -n "2s/cstdlib/utility/;6s/16/${v#b}/;1,8p" student.cc
+      cat <<'CPP'
+// For a fixed stage and device the 16 independent channels have constant limits.
+template<std::size_t S, std::size_t... C>
+inline void filter_device(std::int32_t* dst, const std::int32_t* p0,
+                          const std::int32_t* p1, const std::int32_t* p2,
+                          const std::int32_t* p3, std::index_sequence<C...>)
+{
+  ((dst[C] = condition(p0[C], p1[C], p2[C], p3[C], S, C)), ...);
+}
+
+template<std::size_t S>
+inline void filter_row(std::size_t count, std::int32_t* dst, const std::int32_t* p0,
+                       const std::int32_t* p1, const std::int32_t* p2, const std::int32_t* p3)
+{
+  for (std::size_t i = 0; i < count; i += channels)
+    filter_device<S>(dst+i, p0+i, p1+i, p2+i, p3+i, std::make_index_sequence<channels>{});
+CPP
+      sed -n '15,27p;30,38p' student.cc
+      cat <<'CPP'
+      if (t >= first_output)
+        c.consume<3>(t, count, output.filtered.data() + (t-first_output)*stride + d*channels);
+    }
+  }
+  summarize(input, output);
+}
+} // namespace telemetry
+CPP
+    } > "$d/student.cc"
+  fi
+  make -C "$d" check
+done
+```
+
+Each row name maps to `results/<name>.stats.json` and `results/<name>.log`. The [traces directory](part4/traces/) contains the reference and final captures, metadata and logs. Each simulation uses its own complete ROI length with zero warmup, excluding the 8,192 lookahead records. Retired counts matched the requested lengths in all five simulations.
+
+```bash
+for v in reference b8 b16 b64 compact; do
+  bin=work/$v/bin/telemetry_student
+  if [ "$v" = reference ]; then bin=bin/telemetry_reference; fi
+  trace=traces/$v.champsimtrace.xz
+  python3 capture_trace.py --pin-root "$PIN_ROOT" --tracer tracer/obj-intel64/champsim_tracer.so --output "$trace" -- "./$bin" --times 512 --devices 64 --seed 123 --pattern stress
+  n=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["roi_instructions"])' "$trace.json")
+  "$CHAMPSIM_ROOT/bin/champsim_part4" --warmup-instructions 0 --simulation-instructions "$n" --json "results/$v.stats.json" "$trace" > "results/$v.log"
+done
+```
+
+#### 4. Complete-task results
+
+The calculations use only the `Simulation` phase's `roi` object. The requested length comes from `roi_instructions` in the capture metadata. The retired count, cycles and conditional prediction errors come from `cores[0].instructions`, `cores[0].cycles` and `cores[0].mispredict.BRANCH_CONDITIONAL`. IPC is retired instructions divided by cycles. **Task speedup = reference cycles / version cycles**.
+
+| Version | ROI length | Retired | Cycles | IPC | Conditional errors | Speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| `reference` | 56,993,493 | 56,993,493 | 242,622,148 | 0.235 | 39,015 | **1.0000×** |
+| `b8` | 45,278,194 | 45,278,194 | 34,055,919 | 1.330 | 457,426 | **7.1242×** |
+| `b16` | 45,104,434 | 45,104,434 | 35,350,801 | 1.276 | 451,496 | **6.8633×** |
+| `b64` | 44,958,474 | 44,958,474 | 35,978,249 | 1.250 | 445,566 | **6.7436×** |
+| `compact` | 63,384,690 | 63,384,690 | 29,483,450 | 2.150 | 40,138 | **8.2291×** |
+
+#### 5. Cache and memory traffic
+
+For `cpu0_L1D` and `cpu0_L2C`, the totals sum the `LOAD.hit` and `LOAD.miss` arrays. The native miss count includes merged misses. Miss rate is `miss / (hit + miss)`, with N/A for zero accesses. DRAM reads sum `RQ ROW_BUFFER_HIT` and `RQ ROW_BUFFER_MISS` across all `roi.DRAM` channels. These controller requests include traffic beyond demand loads. See [raw counters](part4/results/raw_counters.csv) and [calculated metrics](part4/results/metrics.csv).
+
+| Version | L1D hits | L1D misses | L1D rate | L2 hits | L2 misses | L2 rate | DRAM reads |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `reference` | 3,706,571 | 5,231,590 | 58.531% | 259,266 | 1,852,456 | 87.723% | 5,892,329 |
+| `b8` | 8,739,121 | 126,359 | 1.425% | 20 | 5,264 | 99.621% | 106,471 |
+| `b16` | 8,700,590 | 128,515 | 1.456% | 1,743 | 3,200 | 64.738% | 101,329 |
+| `b64` | 8,270,094 | 531,752 | 6.041% | 242,018 | 1,157 | 0.476% | 96,537 |
+| `compact` | 8,429,245 | 99,177 | 1.163% | 460 | 32,742 | 98.615% | 73,027 |
+
+#### 6. Working set and final choice
+
+The three rings occupy 3 × 4 × B × 16 × 4 bytes. Four active input rows and one output row add approximately 5 × B cache lines. This gives estimated active footprints of **8.5, 17 and 68 KiB** for B = 8, 16 and 64. The first two fit within 48 KiB L1D by capacity. At B = 64 the rings alone fill L1D, leaving no space for the input and output.
+
+Within Version 1, `b8` was fastest. Moving to `b16` reduced DRAM reads by 5,142 but cost 3.8% more cycles, so memory-controller traffic alone does not explain the ordering. At B = 64, L1D misses rose to 531,752 from 126,359 at B = 8. The L2 miss rate fell from 99.62% to 0.48%, yet L2 received 243,175 LOADs instead of 5,284. The larger block took 5.6% more cycles.
+
+At the same block size, `compact` reduced DRAM reads from 101,329 to 73,027 relative to `b16`. Conditional mispredictions fell from 451,496 to 40,138. Higher IPC more than offset the increased instruction count. The final version used 13.4% fewer cycles than the fastest Version 1 setting and reduced DRAM reads by 98.76% relative to the baseline.

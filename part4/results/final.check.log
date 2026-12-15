@@ -1,0 +1,4 @@
+g++ -std=c++17 -O2 -fno-tree-vectorize -fno-tree-slp-vectorize -fno-unroll-loops -fno-pie -no-pie -Wall -Wextra -Werror driver.cc reference.cc student.cc -o bin/telemetry_student
+./bin/telemetry_student --check
+{"checks":37,"passed":true}
+{"implementation":"student","times":512,"devices":64,"channels":16,"stages":4,"history":4,"seed":123,"pattern":"stress","checksum":14002531831078925779,"verified":true}
