@@ -1,0 +1,35 @@
+[LOGS] /tmp/p3fresh.poXouT/full37/.auto-run-p3/run-k_8j7mpz
+[BASELINE] Reusing all 16 next_line results; no baseline build or simulation
+[BUILD] Configuring and compiling candidate my_prefetcher once
+[CANDIDATE START] shell_sort.champsimtrace.xz
+[CANDIDATE START] gemm.champsimtrace.xz
+[CANDIDATE START] cache-10.champsimtrace.xz
+[CANDIDATE START] cache-11-1.champsimtrace.xz
+[CANDIDATE START] cache-11-2.champsimtrace.xz
+[CANDIDATE START] cache-1.champsimtrace.xz
+[CANDIDATE START] cache-2.champsimtrace.xz
+[CANDIDATE START] cache-3.champsimtrace.xz
+[CANDIDATE START] cache-4.champsimtrace.xz
+[CANDIDATE START] cache-5.champsimtrace.xz
+[CANDIDATE START] cache-6.champsimtrace.xz
+[CANDIDATE START] cache-7.champsimtrace.xz
+[CANDIDATE START] cache-8.champsimtrace.xz
+[CANDIDATE START] cache-9.champsimtrace.xz
+[CANDIDATE START] 603.bwaves_s-1080B.champsimtrace.xz
+[CANDIDATE START] 654.roms_s-1021B.champsimtrace.xz
+[CANDIDATE DONE] 603.bwaves_s-1080B.champsimtrace.xz: IPC=1.18897631
+[CANDIDATE DONE] cache-10.champsimtrace.xz: IPC=1.58999142
+[CANDIDATE DONE] cache-1.champsimtrace.xz: IPC=1.42202216
+[CANDIDATE DONE] 654.roms_s-1021B.champsimtrace.xz: IPC=0.895189435
+[CANDIDATE DONE] cache-7.champsimtrace.xz: IPC=1.27521469
+[CANDIDATE DONE] cache-11-1.champsimtrace.xz: IPC=1.14035106
+[CANDIDATE DONE] gemm.champsimtrace.xz: IPC=1.14732155
+[CANDIDATE DONE] cache-6.champsimtrace.xz: IPC=1.11275456
+[CANDIDATE DONE] cache-8.champsimtrace.xz: IPC=0.999687967
+[CANDIDATE DONE] cache-9.champsimtrace.xz: IPC=0.999629857
+[CANDIDATE DONE] cache-5.champsimtrace.xz: IPC=1.01370807
+[CANDIDATE DONE] cache-2.champsimtrace.xz: IPC=0.85263391
+[CANDIDATE DONE] shell_sort.champsimtrace.xz: IPC=0.687229211
+[CANDIDATE DONE] cache-3.champsimtrace.xz: IPC=0.616915327
+[CANDIDATE DONE] cache-4.champsimtrace.xz: IPC=0.294767291
+[CANDIDATE DONE] cache-11-2.champsimtrace.xz: IPC=0.187957906
